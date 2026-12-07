@@ -1,0 +1,6 @@
+# Referências de projeto originais: podem conter dados de cliente e arquivos grandes.
+/references/originals/*
+!/references/originals/README.md
+
+# Derivados gerados localmente
+/references/processed/*
