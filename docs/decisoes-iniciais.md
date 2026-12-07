@@ -1,9 +1,21 @@
 # Decision Log — Instalações Elétricas BIM
 
+## Direção arquitetural (definida em 2026-12-06)
+
+**Plataforma:** OpenCAD Studio (Rust, ocs_io, ocs_api) — escolhido como plataforma de CAD e autoria 2D/3D, não mais como candidato. Todo o desenvolvimento será em cima da sua arquitetura de plugin, API de automação e ecossistema.
+
+**Referência funcional:** QiBuilder (AltoQi) — as funcionalidades-alvo do MVP espelham o fluxo de trabalho do QiBuilder: lançamento de pontos elétricos, associação a circuitos, dimensionamento de condutores/proteção conforme NBR 5410, e geração de pranchas/diagramas. Não se trata de clonar, mas de atingir o mesmo patamar funcional para o contexto brasileiro.
+
+**Consequências:**
+- A pilha de autoring CAD é OpenCAD (DWG nativo, IFC via ocs_io/ifc_plan, plugin SDK).
+- O IFC exportado pelo QiBuilder (AltoQi_Builder psets) é o formato de intercâmbio de referência — ler, interpretar e reproduzir esses psets.
+- O núcleo de cálculos elétricos (dimensionamento, queda de tensão, proteção) é independente do CAD, mas integrado via plugin.
+- Nenhuma outra plataforma CAD (AutoCAD, BricsCAD, QGIS) será considerada como alternativa de autoring.
+
 ## Princípios
 
 - Começar por um MVP restrito a instalações elétricas prediais de baixa tensão.
-- OpenCAD Studio é candidato para CAD e authoring 2D; validar plugin, leitura do caso IFC/DWG e persistência antes de fixar a arquitetura.
+- OpenCAD Studio é a plataforma de autoring; plugin, leitura do caso IFC/DWG e persistência já foram validados e seguem como base.
 - Núcleo elétrico e cálculos devem ser independentes de CAD/viewer.
 - That Open/web-ifc será testado como adapter/leitor/escritor IFC somente após definir a necessidade; Fragments não será tratado como fonte de verdade semântica do projeto.
 - Documentos IFC/DWG originais ficam fora do Git por padrão até autorização expressa e análise de licenciamento/privacidade.
