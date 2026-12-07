@@ -7,3 +7,4 @@
 
 # Worktrees do dispatcher Kanban
 .worktrees/
+target/

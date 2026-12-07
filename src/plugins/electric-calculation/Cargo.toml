@@ -1,0 +1,20 @@
+[package]
+name = "electric-calculation"
+version = "0.1.0"
+edition = "2021"
+description = "Dimensionamento experimental de circuitos de iluminação para OpenCAD Studio"
+license = "MIT"
+
+[lib]
+name = "electric_calculation"
+path = "src/lib.rs"
+
+[[bin]]
+name = "electric-calculation"
+path = "src/main.rs"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "1"
+
