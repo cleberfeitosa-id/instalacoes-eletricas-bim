@@ -38,9 +38,9 @@
 | Item | Situação |
 |---|---|
 | **ABNT NBR 5410:2004** | ✅ Identificada, cópia local verificada (hash `b3dc5383`) |
-| **Município/UF** | ⬜ Indisponível nos arquivos |
+| **Município/UF** | ✅ Juazeiro do Norte/CE (confirmado pelo responsável) |
 | **Concessionária** | ✅ Enel Ceará (confirmado pelo responsável) |
-| **Padrão de fornecimento** | ⬜ Indisponível nos arquivos |
+| **Padrão de fornecimento** | ✅ Enel CE — ET nº 124 v2/2019 (220/380V, 60Hz, até 75kW BT aéreo) |
 | **Demais normas** | ⬜ A confirmar |
 
 📄 `docs/solicitacao-normas-concessionaria.md`
@@ -65,13 +65,12 @@
 
 1. **Circuito 2–5:** fornecer mais 2–4 circuitos candidatos com dados e resultados conferidos
 2. **Revisão do projeto:** confirmar número da revisão atual do IFC/DWG
-3. **Localização e concessionária:** Enel Ceará (confirmado pelo responsável). Pendente o padrão de fornecimento (documento/edição vigente da distribuidora) e o município/UF específico
+3. **Localização e concessionária:** Juazeiro do Norte/CE, Enel Ceará (confirmado). Padrão de fornecimento: ET nº 124 v2/2019 registrado na matriz normativa
 4. **Revisor:** confirmar nome, habilitação (CREA) e escopo de responsabilidade técnica
 
 ### 🟡 Pré-requisitos para implementação
 
 - [ ] Cópia autorizada/licenciada da NBR 5410:2004 (a atual pode não ter licença para reprodução de critérios)
-- [ ] Padrão de fornecimento da concessionária (tabela de demandas, limites de proteção, etc.)
 - [ ] Definição do processo de responsabilidade técnica para validação dos cálculos
 
 ---
