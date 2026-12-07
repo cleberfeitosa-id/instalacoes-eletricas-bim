@@ -26,7 +26,7 @@
 1. Receber IFC e DWG correspondentes, com autorização de uso.
 2. Confirmar tipologia/uso, tensão/fases e o escopo da instalação.
 3. Escolher 3–5 circuitos de referência e indicar resultados/premissas conferidos.
-4. Confirmar acesso legítimo às normas e às exigências da concessionária aplicáveis.
+4. Confirmar acesso legítimo às normas e ao padrão de fornecimento da Enel Ceará aplicáveis.
 5. Identificar quem revisará os cálculos e sob qual processo de responsabilidade técnica.
 
 ## Evidências iniciais

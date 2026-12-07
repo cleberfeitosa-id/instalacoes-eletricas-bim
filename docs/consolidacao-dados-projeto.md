@@ -39,7 +39,7 @@
 |---|---|
 | **ABNT NBR 5410:2004** | ✅ Identificada, cópia local verificada (hash `b3dc5383`) |
 | **Município/UF** | ⬜ Indisponível nos arquivos |
-| **Concessionária** | ⬜ Indisponível nos arquivos |
+| **Concessionária** | ✅ Enel Ceará (confirmado pelo responsável) |
 | **Padrão de fornecimento** | ⬜ Indisponível nos arquivos |
 | **Demais normas** | ⬜ A confirmar |
 
@@ -65,7 +65,7 @@
 
 1. **Circuito 2–5:** fornecer mais 2–4 circuitos candidatos com dados e resultados conferidos
 2. **Revisão do projeto:** confirmar número da revisão atual do IFC/DWG
-3. **Localização e concessionária:** informar município/UF e distribuidora para definir padrão de fornecimento (Enel CE?)
+3. **Localização e concessionária:** Enel Ceará (confirmado pelo responsável). Pendente o padrão de fornecimento (documento/edição vigente da distribuidora) e o município/UF específico
 4. **Revisor:** confirmar nome, habilitação (CREA) e escopo de responsabilidade técnica
 
 ### 🟡 Pré-requisitos para implementação
