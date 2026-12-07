@@ -48,6 +48,18 @@
 - **226 blocos nomeados**: maioria de referências estruturais/arquitetônicas do IFC exportado
 
 ### Prova IFC2PLAN (Rust/ocs_io)
-- Probe Rust em `/Users/xuxi/.hermes/cache/scratch/ifc-plan-probe/` — chama `ocs_io::ifc_plan` diretamente
-- Compilação em andamento (cargo check background, session_id: proc_e9c5faafee84)
-- Roda em cada pavimento com elevação+1.2m e profundidade 1.5m para gerar linhas de projeção dos elementos elétricos
+- Probe Rust em `/Users/xuxi/.hermes/cache/scratch/ifc-plan-probe/` — chama `ocs_io::ifc_plan::load_model()` e `ocs_io::ifc_plan::entities()` diretamente
+- **Compilou e rodou com sucesso** (após corrigir: `objc2-foundation` faltante em `ocs_io/Cargo.toml`, `serde_json` faltante no probe, `.records` → `.records()`)
+- Gerou 72.319 linhas 2D por pavimento (storey-0.json e storey-1.json, idênticos pois ambos com elevation 0.0 → mesmo plano de corte 1.2m)
+- **96.9%** das linhas são de entidades elétricas:
+  - IFCJUNCTIONBOX: 50.634 linhas (312 entidades únicas)
+  - IFCCABLECARRIERSEGMENT: 21.243 linhas
+  - IFCELECTRICDISTRIBUTIONBOARD: 12 linhas
+  - IFCFLOWMETER: 12 linhas
+  - IFCBUILDINGELEMENTPROXY: 1.080 linhas (não elétrico)
+- **IfcLightFixture NÃO são projetados** — luminárias não têm geometria sólida 3D no IFC (representação simbólica/ponto), então `ifc_plan::entities()` não as intersecciona com o plano de corte
+- **353 GlobalIds únicos** mapeados na projeção 2D
+- XDATA `OPENAEC_IFC_SOURCE` preserva a tripla completa: `step_id|IFCTYPE|GlobalId` — ponte direta entre geometria 2D e entidade IFC original
+
+### Limite identificado
+Para circuitos de iluminação (IfcLightFixture), a projeção 2D via IFC2PLAN não captura as luminárias — será necessário extrair coordenadas do Placement 3D (IfcLocalPlacement/IfcAxis2Placement3D) diretamente do IFC, ou usar o DXF como fonte 2D (layers EL-Lâmpada, EL-Fios, etc.).
