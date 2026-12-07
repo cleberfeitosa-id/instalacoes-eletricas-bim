@@ -53,10 +53,12 @@ pub enum InstallationType {
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, Default, PartialEq, Eq)]
+#[serde(rename_all = "UPPERCASE")]
 pub enum InstallationMethod {
     A1,
     A2,
     #[default]
+    #[serde(alias = "b1")]
     B1,
     B2,
     C,
@@ -292,7 +294,10 @@ pub fn calculate(input: CalculationInput) -> Result<CalculationReport, Calculati
         let iz_table = ampacity(section, &input)?;
         let iz = iz_table * f_temp * f_group;
         let (_, drop_percent) = voltage_drop(&input, ib, section);
-        if iz >= ib && drop_percent <= MAX_VOLTAGE_DROP_PERCENT {
+        if iz >= ib
+            && drop_percent <= MAX_VOLTAGE_DROP_PERCENT
+            && select_breaker(ib, iz).is_ok()
+        {
             selected = Some((section, iz));
             break;
         }

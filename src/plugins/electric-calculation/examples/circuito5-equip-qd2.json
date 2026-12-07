@@ -1,0 +1,14 @@
+{
+  "potencia_w": 7000,
+  "fp": 0.90,
+  "tensao_v": 380,
+  "comprimento_m": 50,
+  "n_condutores_carregados": 3,
+  "temperatura_ambiente_c": 30,
+  "sistema": "trifasico",
+  "condutor_material": "cobre",
+  "instalacao_tipo": "eletroduto_embutido",
+  "isolacao": "pvc",
+  "metodo_instalacao": "b1",
+  "n_circuitos": 2
+}

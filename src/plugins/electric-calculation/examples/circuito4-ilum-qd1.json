@@ -1,0 +1,13 @@
+{
+  "potencia_w": 3500,
+  "fp": 0.92,
+  "tensao_v": 220,
+  "comprimento_m": 35,
+  "condutor_material": "cobre",
+  "instalacao_tipo": "eletroduto_embutido",
+  "n_condutores_carregados": 2,
+  "temperatura_ambiente_c": 30,
+  "isolacao": "pvc",
+  "metodo_instalacao": "b1",
+  "n_circuitos": 2
+}

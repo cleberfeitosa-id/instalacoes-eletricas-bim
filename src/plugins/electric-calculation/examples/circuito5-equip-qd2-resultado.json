@@ -1,0 +1,30 @@
+{
+  "entrada": {
+    "potencia_w": 7000.0,
+    "fp": 0.9,
+    "tensao_v": 380.0,
+    "comprimento_m": 50.0,
+    "condutor_material": "cobre",
+    "instalacao_tipo": "eletroduto_embutido",
+    "n_condutores_carregados": 3,
+    "temperatura_ambiente_c": 30.0,
+    "n_circuitos": 2,
+    "metodo_instalacao": "B1",
+    "isolacao": "pvc",
+    "sistema": "trifasico"
+  },
+  "corrente_projeto_a": 11.817110772887077,
+  "secao_adotada_mm2": 2.5,
+  "capacidade_conducao_a": 19.200000000000003,
+  "capacidade_tabela_a": 24.0,
+  "fator_temperatura": 1.0,
+  "fator_agrupamento": 0.8,
+  "queda_tensao_v": 7.777777777777777,
+  "queda_tensao_percentual": 2.046783625730994,
+  "disjuntor_recomendado_a": 16.0,
+  "coordenacao": {
+    "ib_menor_ou_igual_in": true,
+    "in_menor_ou_igual_iz": true,
+    "atende": true
+  }
+}
