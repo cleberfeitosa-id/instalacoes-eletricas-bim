@@ -11,7 +11,9 @@
     "n_circuitos": 2,
     "metodo_instalacao": "B1",
     "isolacao": "pvc",
-    "sistema": "monofasico"
+    "sistema": "monofasico",
+    "secao_minima_mm2": null,
+    "queda_maxima_percentual": 4.0
   },
   "corrente_projeto_a": 17.292490118577074,
   "secao_adotada_mm2": 4.0,

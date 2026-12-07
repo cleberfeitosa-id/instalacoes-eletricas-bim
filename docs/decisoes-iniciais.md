@@ -15,24 +15,25 @@
 ## Princípios
 
 - Começar por um MVP restrito a instalações elétricas prediais de baixa tensão.
-- OpenCAD Studio é a plataforma de autoring; plugin, leitura do caso IFC/DWG e persistência já foram validados e seguem como base.
+- OpenCAD Studio é a plataforma de autoria escolhida. Auditoria atual: o aplicativo instalado é 2026.47.0; o contrato oficial `ocs_plugin_api` dessa geração foi identificado e o template compila, mas o plugin elétrico ainda não foi carregado/testado em runtime. Provas históricas de automação/persistência CAD não equivalem a integração elétrica nativa.
 - Núcleo elétrico e cálculos devem ser independentes de CAD/viewer.
 - That Open/web-ifc será testado como adapter/leitor/escritor IFC somente após definir a necessidade; Fragments não será tratado como fonte de verdade semântica do projeto.
 - Documentos IFC/DWG originais ficam fora do Git por padrão até autorização expressa e análise de licenciamento/privacidade.
 - Toda afirmação de conformidade normativa precisa indicar norma/edição/escopo, premissas e teste de referência; o protótipo não substitui revisão e responsabilidade técnica.
 
-## Pendências que bloqueiam o desenho do MVP
+## Pendências para uso técnico e evolução
 
-1. Receber IFC e DWG correspondentes, com autorização de uso.
-2. Confirmar tipologia/uso, tensão/fases e o escopo da instalação.
-3. Escolher 3–5 circuitos de referência e indicar resultados/premissas conferidos.
-4. Confirmar acesso legítimo às normas e ao padrão de fornecimento da Enel Ceará (ET nº 124 v2/2019) aplicáveis.
-5. Identificar quem revisará os cálculos e sob qual processo de responsabilidade técnica.
+1. Confirmar autorização expressa/licença para usar os IFC/DWG como referência técnica e para publicar derivados.
+2. Confirmar revisão vigente e conciliar tipologia declarada com o uso institucional do edifício.
+3. Confirmar edição normativa aplicável, acesso legítimo ao texto e requisitos atuais da concessionária.
+4. Formalizar revisor independente, qualificação e escopo de revisão dos cálculos.
+5. Implementar e testar o plugin nativo com round-trip XDATA no OpenCAD; converter os Psets/importações em modelo canônico revisável antes de derivar topologia ou quantitativos.
 
 ## Evidências iniciais
 
-- Foi testada a release OpenCAD Studio v2026.48 em macOS arm64. A API de automação permitiu criar uma entidade `Point` com layer, atribuir XDATA, salvar DWG, reabrir em outro processo e ler de volta handle/layer/XDATA. Isso valida apenas persistência CAD básica, não plugin de elétrica nem importação IFC.
-- O IFC comunitário temporário Duplex IFC2X3 foi lido via `web-ifc`. Possui amostra de elementos elétricos e propriedades, mas não representa necessariamente projeto brasileiro, circuito NBR 5410 nem o caso do usuário. Não é referência de cálculo.
+- O inventário IFC/DWG do caso de referência foi extraído; a leitura dos Psets IFC, do DXF e o limite de ausência de topologia estão atualizados em `docs/levantamento-tecnico-plugin.md`.
+- Foi registrada anteriormente uma prova de persistência CAD básica no OpenCAD 2026.48 e uma prova IFC2PLAN. A auditoria atual encontrou OpenCAD 2026.47.0 instalado; nem a prova histórica nem a compilação do template comprovam o carregamento do plugin elétrico ou seu round-trip de dados no host.
+- O IFC foi lido via IfcOpenShell para esta auditoria. Ele contém amostra rica de propriedades AltoQi, mas não modela explicitamente a topologia de circuitos/condutos; não é uma referência completa de cálculo.
 
 ## Evidências do caso de referência (JN24_BLO_PB_ELE_IL&TO)
 
@@ -42,8 +43,8 @@
 - **Exportador**: IfcOpenShell 0.8.6-alpha260421 / Bonsai 0.8.6-alpha260421-e4f5c63
 - **Pavimentos**: 2 (Térreo, Superior)
 - **Quadros elétricos**: 3 (QM1 — medição 380/220V 125A, QD1 — Térreo 30 pólos 120A, QD2 — Superior 24 pólos 70A)
-- **Circuitos**: 44 rótulos únicos — 25 no QD1 (Térreo), 19 no QD2 (Superior). Iluminação (8 circuitos, 1-4 em cada pavimento), TUG's (17 no QD1 numerados 5-25, 11 no QD2 numerados 5-19), emergência (QD1:25, QD2:19)
-- **732 relações elemento→circuito** (via Pset `Circuito`, propriedades `Circuito_N` + `Quadro_N` + `Pavimento_do_circuito_N`; elementos podem pertencer a até 2 circuitos via `Circuito_1` e `Circuito_2`)
+- **Circuitos:** 44 chaves distintas por quadro/pavimento/descrição, conforme parser local.
+- **Associações elemento→circuito:** auditoria local encontrou 731 campos de circuito nos Psets (`Circuito_N`) e 611 vínculos únicos elemento/circuito após deduplicação. Relatórios prévios registram 732 ocorrências; reconciliar essa diferença antes de usar o total como baseline.
 - **611 elementos com Pset Circuito**: 312 IfcJunctionBox + 299 IfcLightFixture
 - **299 IfcFlowTerminal** (todos IfcLightFixture, sem IfcElectricAppliance/IfcFlowMeter elétrico)
 - **661 IfcCableCarrierSegment** (eletrodutos/bandejas) — sem Pset Circuito, apenas geometria

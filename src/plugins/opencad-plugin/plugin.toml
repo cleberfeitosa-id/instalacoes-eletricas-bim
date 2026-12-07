@@ -1,0 +1,15 @@
+[plugin]
+id = "com.feitosa.eletrico"
+name = "Elétrica — Projeto e Cálculo"
+version = "0.4.0"
+description = "Projeto elétrico vinculado ao desenho: circuitos, pontos, cálculo e relatório."
+author = "Cleber Feitosa"
+license = "GPL-3.0-only"
+repository = "cleberfeitosa-id/instalacoes-eletricas-bim"
+
+[opencad]
+# v2026.49 (o mesmo major que o host instalado anuncia).
+api_version = 46
+ribbon_order = 120
+command_prefixes = ["ELEC_"]
+xdata_apps = ["FEITOSA_ELEC"]

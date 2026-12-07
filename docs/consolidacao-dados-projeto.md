@@ -78,17 +78,17 @@
 ## Dados já disponíveis para começar
 
 - ✅ Arquivos IFC e DWG do caso de referência (JN24_BLO_PB_ELE_IL&TO)
-- ✅ OpenCAD Studio validado (API de automação, IFC2PLAN, persistência DWG)
+- ✅ Plataforma de autoria definida: OpenCAD Studio. O histórico registra provas de API de automação, IFC2PLAN e persistência CAD; o ambiente atual identificado é OpenCAD 2026.47.0. O template oficial de plugin compila contra `ocs_plugin_api`, mas o plugin elétrico ainda não foi carregado/testado no host. Ver `docs/levantamento-tecnico-plugin.md`.
 - ✅ Direção arquitetural definida: OpenCAD + QiBuilder como referência
 - ✅ NBR 5410:2004 identificada (cópia local)
-- ✅ 3 quadros elétricos, 44 circuitos, 732 relações elemento→circuito mapeadas
+- ✅ 3 quadros elétricos (QM1, QD1, QD2), 380/220 V, esquema 3F+N
+- ✅ 44 chaves distintas de circuito por quadro/pavimento/descrição
+- ⚠️ Associações elemento→circuito: auditoria encontrou 731 campos / 611 vínculos únicos; registros prévios citam 732, diferença pendente de reconciliação
 - ✅ 1 circuito candidato com dados conferidos (Circuito 2 — Iluminação)
-- ✅ Revisor indicado (desktop)
+- ✅ Revisor indicado (desktop; qualificação/escopo formal ainda pendentes)
 
 ---
 
-## Recomendação
+## Recomendação atual
 
-Com o que já temos, o próximo passo concreto é **iniciar o plugin de cálculo elétrico no OpenCAD Studio**, começando pelo dimensionamento do Circuito 2 (Iluminação, QD2, 32×2×18W LED) contra NBR 5410. Isso não depende dos dados pendentes de localização/concessionária — usa apenas a norma já identificada e as cargas conferidas.
-
-As demais pendências (revisão, concessionária, circuitos adicionais) podem correr em paralelo sem bloquear o início da implementação.
+O próximo passo é a prova vertical documentada em `docs/levantamento-tecnico-plugin.md`: converter o wrapper CLI em um `cdylib` mínimo e verificar no OpenCAD 2026.47 carregamento, seleção de entidade e persistência/round-trip de um identificador elétrico em XDATA numa cópia do DWG. Depois, testar a importação de um circuito-piloto para o modelo canônico. Isso verifica a integração antes de ampliar cálculos; não declare conformidade até revisar os critérios normativos e comparar com referência técnica independente.

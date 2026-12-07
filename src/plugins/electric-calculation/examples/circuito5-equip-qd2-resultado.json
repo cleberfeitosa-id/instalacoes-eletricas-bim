@@ -11,7 +11,9 @@
     "n_circuitos": 2,
     "metodo_instalacao": "B1",
     "isolacao": "pvc",
-    "sistema": "trifasico"
+    "sistema": "trifasico",
+    "secao_minima_mm2": null,
+    "queda_maxima_percentual": 4.0
   },
   "corrente_projeto_a": 11.817110772887077,
   "secao_adotada_mm2": 2.5,

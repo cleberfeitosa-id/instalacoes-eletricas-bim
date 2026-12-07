@@ -8,3 +8,6 @@
 # Worktrees do dispatcher Kanban
 .worktrees/
 target/
+
+# Planos de trabalho locais
+.planning/

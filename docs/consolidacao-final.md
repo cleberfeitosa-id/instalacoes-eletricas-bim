@@ -23,8 +23,8 @@
 - **Exportador:** AltoQi Builder 2025 / Bonsai 0.8.6 / IfcOpenShell 0.8.6
 - **Pavimentos:** 2 (Térreo, Superior)
 - **Quadros:** 3 — QM1 (125A, 380/220V), QD1 (120A, 30 pol.), QD2 (70A, 24 pol.)
-- **Circuitos:** 44 (25 QD1, 19 QD2) — iluminação, TUG, emergência
-- **Relações elemento→circuito:** 732 via Pset `Circuito`
+- **Circuitos:** 44 chaves distintas por quadro/pavimento/descrição; ver auditoria local
+- **Associações elemento→circuito:** 731 campos nos Psets IFC, 611 vínculos únicos após deduplicação; consolidações prévias citam 732, reconciliação pendente
 - **Elementos elétricos:** 299 IfcLightFixture, 312 IfcJunctionBox, 661 IfcCableCarrierSegment
 - **Psets:** AltoQi_Builder, Pset_ElectricalDeviceCommon-Ponto1, Pset_LightFixtureTypeCommon
 - **Limitação:** sem IfcDistributionSystem/IfcDistributionCircuit explícitos
@@ -52,7 +52,7 @@
 | 3 | **Circuito 4** | QD1 | Pav. 3 | 3,5 kW (fp 0,92) | Iluminação | 12 |
 | 4 | **Circuito 5** | QD2 | Pav. 1 | 7 kW (fp 0,90) | Equipamento | 6 |
 
-**Plugin MVP implementado:** `src/plugins/electric-calculation/` — dimensionamento Circuito 2 (Iluminação, QD2)
+**Núcleo MVP de cálculo implementado:** `src/plugins/electric-calculation/` — cálculo experimental de circuito de iluminação, originalmente validado com Circuito 2 (QD2). A integração `src/plugins/opencad-plugin/` ainda é CLI/esqueleto, não plugin nativo carregado no OpenCAD.
 
 ---
 
@@ -100,4 +100,4 @@
 | `docs/solicitacao-consolidada.md` | Pendências detalhadas |
 | `docs/solicitacao-responsavel.md` | Solicitação formal ao responsável |
 | `docs/circuitos-adicionais-extraidos.md` | Circuitos 3, 4, 5 extraídos |
-| `src/plugins/electric-calculation/` | Plugin Rust — dimensionamento Circuito 2 (MVP) |
+| `src/plugins/electric-calculation/` | Núcleo Rust experimental de cálculo por circuito — não é plugin CAD integrado |

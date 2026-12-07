@@ -35,6 +35,17 @@ pub struct CalculationInput {
     /// O padrão é monofásico.
     #[serde(default)]
     pub sistema: SystemType,
+    /// Seção mínima de projeto (mm²). Quando informada, o dimensionamento
+    /// começa nela — critério de norma/prática, não resultado do cálculo.
+    #[serde(default)]
+    pub secao_minima_mm2: Option<f64>,
+    /// Limite de queda de tensão adotado (%). Padrão 4%.
+    #[serde(default = "default_voltage_drop_limit")]
+    pub queda_maxima_percentual: f64,
+}
+
+fn default_voltage_drop_limit() -> f64 {
+    MAX_VOLTAGE_DROP_PERCENT
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
@@ -289,15 +300,18 @@ pub fn calculate(input: CalculationInput) -> Result<CalculationReport, Calculati
     let f_temp = temperature_factor(input.temperatura_ambiente_c, input.isolacao)?;
     let f_group = grouping_factor(input.n_circuitos)?;
     let sections = [1.5, 2.5, 4.0, 6.0, 10.0, 16.0, 25.0];
+    let minimum = input.secao_minima_mm2.unwrap_or(0.0);
+    let drop_limit = if input.queda_maxima_percentual.is_finite() {
+        input.queda_maxima_percentual
+    } else {
+        MAX_VOLTAGE_DROP_PERCENT
+    };
     let mut selected = None;
-    for section in sections {
+    for section in sections.into_iter().filter(|section| *section >= minimum) {
         let iz_table = ampacity(section, &input)?;
         let iz = iz_table * f_temp * f_group;
         let (_, drop_percent) = voltage_drop(&input, ib, section);
-        if iz >= ib
-            && drop_percent <= MAX_VOLTAGE_DROP_PERCENT
-            && select_breaker(ib, iz).is_ok()
-        {
+        if iz >= ib && drop_percent <= drop_limit && select_breaker(ib, iz).is_ok() {
             selected = Some((section, iz));
             break;
         }
@@ -346,6 +360,14 @@ fn validate(input: &CalculationInput) -> Result<(), CalculationError> {
     if input.n_circuitos == 0 {
         return Err(CalculationError::Positive("n_circuitos"));
     }
+    if let Some(minimum) = input.secao_minima_mm2 {
+        if !minimum.is_finite() || minimum <= 0.0 {
+            return Err(CalculationError::Positive("secao_minima_mm2"));
+        }
+    }
+    if !input.queda_maxima_percentual.is_finite() || input.queda_maxima_percentual <= 0.0 {
+        return Err(CalculationError::Positive("queda_maxima_percentual"));
+    }
     Ok(())
 }
 
@@ -370,6 +392,8 @@ mod tests {
             metodo_instalacao: InstallationMethod::B1,
             isolacao: Insulation::Pvc,
             sistema: SystemType::Monofasico,
+            secao_minima_mm2: None,
+            queda_maxima_percentual: MAX_VOLTAGE_DROP_PERCENT,
         }
     }
     #[test]
@@ -427,6 +451,28 @@ mod tests {
             assert_eq!(ampacity(1.5, &i).unwrap(), expected);
         }
     }
+    #[test]
+    fn minimum_section_is_respected() {
+        let mut input = reference();
+        input.secao_minima_mm2 = Some(2.5);
+        let report = calculate(input).unwrap();
+        assert_eq!(report.secao_adotada_mm2, 2.5);
+        assert_eq!(report.disjuntor_recomendado_a, 10.0);
+    }
+
+    #[test]
+    fn custom_voltage_drop_limit_is_applied() {
+        let mut input = reference();
+        input.comprimento_m = 150.0;
+        let strict = calculate(input.clone()).unwrap();
+        // 1,5 mm² em 150 m fica acima de 4% e o cálculo sobe a seção.
+        assert!(strict.secao_adotada_mm2 > 1.5);
+        let mut loose = input;
+        loose.queda_maxima_percentual = 10.0;
+        let loose_report = calculate(loose).unwrap();
+        assert_eq!(loose_report.secao_adotada_mm2, 1.5);
+    }
+
     #[test]
     fn circuito2_with_temperature_and_grouping() {
         let mut i = reference();

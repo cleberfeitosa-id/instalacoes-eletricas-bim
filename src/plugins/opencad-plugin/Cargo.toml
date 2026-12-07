@@ -1,24 +1,19 @@
-[workspace]
-members = ["."]
-
 [package]
 name = "electric-opencad-plugin"
-version = "0.1.0"
+version = "0.4.0"
 edition = "2021"
-description = "CLI wrapper do cálculo elétrico para o OpenCAD Studio"
-license = "MIT"
+description = "Plugin nativo de projeto elétrico para o OpenCAD Studio"
+license = "GPL-3.0-only"
 
 [lib]
-name = "electric_opencad_plugin"
-path = "src/lib.rs"
-
-[[bin]]
-name = "electric-opencad-plugin"
-path = "src/main.rs"
+crate-type = ["cdylib"]
 
 [dependencies]
 electric-calculation = { path = "../electric-calculation" }
+# Mesma fonte/rev que o `ocs_plugin_api` fixa, para o tipo de documento ser
+# o mesmo do host (sem ABI divergente).
+document = { package = "opencaddocument", git = "https://github.com/HakanSeven12/opencaddocument.git", rev = "2b9c8db176d2c5145f3eebc1358a75ab90df0cd1", features = ["serde"] }
+ocs_plugin_api = { git = "https://github.com/HakanSeven12/OpenCADStudio.git", tag = "v2026.49", package = "ocs_plugin_api", features = ["host"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-clap = { version = "4", features = ["derive"] }
-anyhow = "1"
+uuid = { version = "1", features = ["v4"] }
