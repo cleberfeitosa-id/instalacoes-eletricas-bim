@@ -4,3 +4,6 @@
 
 # Derivados gerados localmente
 /references/processed/*
+
+# Worktrees do dispatcher Kanban
+.worktrees/
