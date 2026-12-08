@@ -2,10 +2,82 @@
 //! eletrodutos, caixas e proteções.
 //!
 //! O comprimento é o percurso **declarado** no circuito (`length_m`), não uma
-//! medição geométrica do desenho. Eletrodutos compartilhados ainda não são
-//! modelados, então o total é um piso por circuito e o relatório diz isso.
+//! medição geométrica do desenho. Quando há trechos de eletroduto declarados,
+//! cada trecho entra uma única vez e o diâmetro é estimado pela ocupação;
+//! sem trechos, o total por circuito continua sendo um piso.
 
-use crate::electrical_model::{ElectricalProject, PointKind};
+use crate::electrical_model::{ElectricalProject, PointKind, SwitchMode};
+
+/// Taxa de ocupação adotada para estimar o diâmetro do eletroduto.
+pub const CONDUIT_FILL_LIMIT: f64 = 0.40;
+/// Diâmetros nominais usuais (mm) e diâmetro interno aproximado (mm).
+pub const CONDUIT_SIZES: [(f64, f64); 9] = [
+    (20.0, 16.8),
+    (25.0, 21.2),
+    (32.0, 27.4),
+    (40.0, 35.2),
+    (50.0, 44.0),
+    (63.0, 55.4),
+    (75.0, 66.0),
+    (90.0, 79.2),
+    (110.0, 96.8),
+];
+
+/// Diâmetro externo aproximado do cabo por seção (mm), para estimativa de
+/// ocupação. Valores de referência de catálogo, não tabela normativa.
+pub fn cable_outer_diameter(section_mm2: f64) -> f64 {
+    match section_mm2 {
+        value if value <= 1.5 => 3.0,
+        value if value <= 2.5 => 3.8,
+        value if value <= 4.0 => 4.4,
+        value if value <= 6.0 => 5.0,
+        value if value <= 10.0 => 6.5,
+        value if value <= 16.0 => 8.0,
+        value if value <= 25.0 => 10.0,
+        _ => 12.0,
+    }
+}
+
+fn cable_area(section_mm2: f64) -> f64 {
+    let diameter = cable_outer_diameter(section_mm2);
+    std::f64::consts::PI * (diameter / 2.0) * (diameter / 2.0)
+}
+
+fn internal_diameter(nominal_mm: f64) -> f64 {
+    CONDUIT_SIZES
+        .iter()
+        .find(|(nominal, _)| (*nominal - nominal_mm).abs() < 0.01)
+        .map(|(_, internal)| *internal)
+        .unwrap_or(nominal_mm * 0.84)
+}
+
+/// Estimativa de diâmetro pela taxa de ocupação adotada.
+pub fn suggest_conduit_diameter(total_cable_area_mm2: f64) -> f64 {
+    let required = total_cable_area_mm2 / CONDUIT_FILL_LIMIT;
+    CONDUIT_SIZES
+        .iter()
+        .find(|(_, internal)| {
+            let area = std::f64::consts::PI * (internal / 2.0) * (internal / 2.0);
+            area >= required
+        })
+        .map(|(nominal, _)| *nominal)
+        .unwrap_or(CONDUIT_SIZES[CONDUIT_SIZES.len() - 1].0)
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct ConduitLine {
+    pub id: String,
+    pub from: String,
+    pub to: String,
+    pub length_m: f64,
+    pub circuits: Vec<String>,
+    pub cables: u32,
+    /// Ocupação estimada (%), considerando o diâmetro declarado ou o sugerido.
+    pub fill_pct: f64,
+    /// Diâmetro nominal sugerido pela ocupação (mm).
+    pub suggested_mm: f64,
+    pub declared_mm: Option<f64>,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ConductorFunction {
@@ -52,12 +124,22 @@ pub struct ConductorLine {
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Quantities {
     pub conductors: Vec<ConductorLine>,
-    /// Soma dos percursos declarados (sem compartilhamento entre circuitos).
+    /// Soma dos percursos declarados; quando `conduit_is_floor` é falso, é a
+    /// soma dos trechos compartilhados (cada trecho conta uma vez).
     pub conduit_m: f64,
+    /// `true` quando não há trechos e o total é apenas um piso por circuito.
+    pub conduit_is_floor: bool,
+    pub conduit_lines: Vec<ConduitLine>,
     /// Caixas = pontos vinculados.
     pub boxes: usize,
     /// Disjuntores por corrente nominal.
     pub breakers: Vec<(f64, u32)>,
+    /// DRs por sensibilidade (mA).
+    pub drs: Vec<(u16, u32)>,
+    /// Quadros com DPS declarado.
+    pub dps_boards: usize,
+    /// Circuitos por modo de comutação (simples, three-way, four-way).
+    pub switch_modes: Vec<(SwitchMode, usize)>,
     pub boards: usize,
     pub circuits: usize,
 }
@@ -115,6 +197,7 @@ pub fn compute(project: &ElectricalProject) -> Quantities {
         boards: project.boards.len(),
         circuits: project.circuits.len(),
         boxes: project.points.len(),
+        conduit_is_floor: project.conduits.is_empty(),
         ..Quantities::default()
     };
     for circuit in &project.circuits {
@@ -151,7 +234,9 @@ pub fn compute(project: &ElectricalProject) -> Quantities {
         push(ConductorFunction::Retorno, u32::from(wiring.returns));
         push(ConductorFunction::Viajante, u32::from(wiring.travellers));
 
-        quantities.conduit_m += circuit.length_m;
+        if quantities.conduit_is_floor {
+            quantities.conduit_m += circuit.length_m;
+        }
 
         if let Some(calc) = project.calc_for(&circuit.id) {
             if calc.breaker_a > 0.0 {
@@ -165,10 +250,77 @@ pub fn compute(project: &ElectricalProject) -> Quantities {
                 }
             }
         }
+        if let Some(dr) = circuit.effective_dr() {
+            match quantities
+                .drs
+                .iter_mut()
+                .find(|(ma, _)| *ma == dr.sensitivity_ma)
+            {
+                Some((_, count)) => *count += 1,
+                None => quantities.drs.push((dr.sensitivity_ma, 1)),
+            }
+        }
+        match quantities
+            .switch_modes
+            .iter_mut()
+            .find(|(mode, _)| *mode == circuit.switch.mode)
+        {
+            Some((_, count)) => *count += 1,
+            None => quantities.switch_modes.push((circuit.switch.mode, 1)),
+        }
     }
     quantities
         .breakers
         .sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
+    quantities.drs.sort_by_key(|(ma, _)| *ma);
+
+    quantities.dps_boards = project
+        .boards
+        .iter()
+        .filter(|board| board.dps.is_declared())
+        .count();
+
+    for run in &project.conduits {
+        let mut cables = 0u32;
+        let mut cable_area_total = 0.0;
+        let mut valid_circuits = Vec::new();
+        for circuit_id in &run.circuits {
+            let Some(circuit) = project.find_circuit(circuit_id) else {
+                continue;
+            };
+            let wiring = circuit.effective_wiring();
+            let count = wiring.conductor_count();
+            cables += count;
+            let section = project
+                .calc_for(circuit_id)
+                .map(|calc| calc.section_mm2)
+                .filter(|value| *value > 0.0)
+                .unwrap_or(4.0);
+            cable_area_total += f64::from(count) * cable_area(section);
+            valid_circuits.push(circuit_id.clone());
+        }
+        let suggested_mm = suggest_conduit_diameter(cable_area_total);
+        let used_mm = run.diameter_mm.unwrap_or(suggested_mm);
+        let used_internal = internal_diameter(used_mm);
+        let used_area = std::f64::consts::PI * (used_internal / 2.0) * (used_internal / 2.0);
+        let fill_pct = if used_area > 0.0 {
+            cable_area_total * 100.0 / used_area
+        } else {
+            0.0
+        };
+        quantities.conduit_m += run.length_m;
+        quantities.conduit_lines.push(ConduitLine {
+            id: run.id.clone(),
+            from: run.from.clone(),
+            to: run.to.clone(),
+            length_m: run.length_m,
+            circuits: valid_circuits,
+            cables,
+            fill_pct,
+            suggested_mm,
+            declared_mm: run.diameter_mm,
+        });
+    }
 
     // Pontos que não são carga (interruptores) também ocupam caixa, por isso
     // `boxes` conta pontos vinculados, não cargas.
@@ -221,6 +373,8 @@ mod tests {
             grouped_circuits: 1,
             breaker_a: None,
             has_dr: false,
+            dr: None,
+            switch: crate::electrical_model::SwitchSpec::default(),
             notes: String::new(),
             wiring: Some(Wiring {
                 phases: 1,
@@ -294,5 +448,38 @@ mod tests {
     fn point_counts_include_switches() {
         let project = project();
         assert_eq!(point_counts(&project), vec![(PointKind::Luminaria, 1)]);
+    }
+
+    #[test]
+    fn shared_conduit_counts_once_and_estimates_diameter() {
+        let mut project = project();
+        let mut second = project.circuits[0].clone();
+        second.id = "C2".to_string();
+        second.name = "TUG".to_string();
+        project.circuits.push(second);
+        let mut point = project.points[0].clone();
+        point.uuid = "uuid-2".to_string();
+        point.entity_handle = 43;
+        point.circuit_id = "C2".to_string();
+        project.points.push(point);
+        project.touch();
+        project.recalculate();
+        project.conduits.push(crate::electrical_model::ConduitRun {
+            id: "T1".to_string(),
+            from: "QD1".to_string(),
+            to: "CAIXA-1".to_string(),
+            length_m: 15.0,
+            circuits: vec!["C1".to_string(), "C2".to_string()],
+            diameter_mm: None,
+            notes: String::new(),
+        });
+        let quantities = compute(&project);
+        assert!(!quantities.conduit_is_floor);
+        assert!((quantities.conduit_m - 15.0).abs() < 0.001);
+        assert_eq!(quantities.conduit_lines.len(), 1);
+        let line = &quantities.conduit_lines[0];
+        assert_eq!(line.cables, 10);
+        assert!(line.suggested_mm >= 20.0);
+        assert!(line.fill_pct <= CONDUIT_FILL_LIMIT * 100.0 + 0.001);
     }
 }

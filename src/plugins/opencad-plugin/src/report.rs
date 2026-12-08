@@ -177,16 +177,46 @@ pub fn quantities_csv(project: &ElectricalProject) -> String {
         out.push_str(&format!("{};{}\n", function.label(), number_pt(length, 2)));
     }
     out.push_str(&format!(
-        "Eletroduto (percurso declarado);{}\n",
+        "Eletroduto ({});{}\n",
+        if quantities.conduit_is_floor {
+            "piso por circuito"
+        } else {
+            "trechos declarados"
+        },
         number_pt(quantities.conduit_m, 2)
     ));
     out.push_str(&format!("Caixas (pontos);{}\n", quantities.boxes));
     out.push_str(&format!("Quadros;{}\n", quantities.boards));
+    out.push_str(&format!("Quadros com DPS;{}\n", quantities.dps_boards));
     for (rating, count) in &quantities.breakers {
         out.push_str(&format!(
             "Disjuntor {} A;{}\n",
             number_pt(*rating, 0),
             count
+        ));
+    }
+    for (sensitivity, count) in &quantities.drs {
+        out.push_str(&format!("DR {} mA;{}\n", sensitivity, count));
+    }
+    for (mode, count) in &quantities.switch_modes {
+        out.push_str(&format!("Comando {};{}\n", mode.label(), count));
+    }
+
+    out.push_str("Trecho;Origem;Destino;Comprimento (m);Circuitos;Cabos;Diâmetro declarado (mm);Diâmetro sugerido (mm);Ocupação (%)\n");
+    for line in &quantities.conduit_lines {
+        out.push_str(&format!(
+            "{};{};{};{};{};{};{};{};{}\n",
+            csv_field(&line.id),
+            csv_field(&line.from),
+            csv_field(&line.to),
+            number_pt(line.length_m, 2),
+            csv_field(&line.circuits.join(", ")),
+            line.cables,
+            line.declared_mm
+                .map(|value| number_pt(value, 0))
+                .unwrap_or_else(|| "—".into()),
+            number_pt(line.suggested_mm, 0),
+            number_pt(line.fill_pct, 1),
         ));
     }
     out.push('\n');
@@ -332,10 +362,19 @@ pub fn markdown_report(project: &ElectricalProject) -> String {
         ));
     }
     out.push_str(&format!(
-        "| Eletroduto (percurso declarado) | {} m |\n",
+        "| Eletroduto ({}) | {} m |\n",
+        if quantities.conduit_is_floor {
+            "piso por circuito"
+        } else {
+            "trechos declarados"
+        },
         number_pt(quantities.conduit_m, 2)
     ));
     out.push_str(&format!("| Caixas (pontos) | {} |\n", quantities.boxes));
+    out.push_str(&format!(
+        "| Quadros com DPS | {} |\n",
+        quantities.dps_boards
+    ));
     for (rating, count) in &quantities.breakers {
         out.push_str(&format!(
             "| Disjuntor {} A | {} |\n",
@@ -343,7 +382,34 @@ pub fn markdown_report(project: &ElectricalProject) -> String {
             count
         ));
     }
+    for (sensitivity, count) in &quantities.drs {
+        out.push_str(&format!("| DR {} mA | {} |\n", sensitivity, count));
+    }
     let _ = ConductorFunction::Fase;
+
+    if !quantities.conduit_lines.is_empty() {
+        out.push_str("\n## Trechos de eletroduto\n\n");
+        out.push_str("| Trecho | Origem | Destino | Comprimento | Circuitos | Cabos | Declarado | Sugerido | Ocupação |\n|---|---|---|---|---|---|---|---|---|\n");
+        for line in &quantities.conduit_lines {
+            out.push_str(&format!(
+                "| {} | {} | {} | {} m | {} | {} | {} | {} mm | {}% |\n",
+                line.id,
+                line.from,
+                line.to,
+                number_pt(line.length_m, 2),
+                line.circuits.join(", "),
+                line.cables,
+                line.declared_mm
+                    .map(|value| format!("{} mm", number_pt(value, 0)))
+                    .unwrap_or_else(|| "—".into()),
+                number_pt(line.suggested_mm, 0),
+                number_pt(line.fill_pct, 1),
+            ));
+        }
+        out.push_str(
+            "\nDiâmetro sugerido por ocupação de 40%; estimativa de projeto, não medição.\n",
+        );
+    }
 
     out.push_str("\n## Pontos\n\n");
     out.push_str("| UUID | Handle | Circuito | Tipo | P (W) | FP | Molhado | Descrição |\n|---|---|---|---|---|---|---|---|\n");
@@ -415,6 +481,8 @@ mod tests {
             grouped_circuits: 1,
             breaker_a: None,
             has_dr: false,
+            dr: None,
+            switch: crate::electrical_model::SwitchSpec::default(),
             notes: String::new(),
             wiring: None,
         });
@@ -447,7 +515,7 @@ mod tests {
     fn quantities_csv_has_totals() {
         let csv = quantities_csv(&project());
         assert!(csv.contains("Função;Comprimento total (m)"));
-        assert!(csv.contains("Eletroduto (percurso declarado);20,00"));
+        assert!(csv.contains("Eletroduto (piso por circuito);20,00"));
         assert!(csv.contains("Caixas (pontos);1"));
     }
 
@@ -497,6 +565,8 @@ mod tests {
                 grouped_circuits: 2,
                 breaker_a: None,
                 has_dr: kind == CircuitKind::Tue,
+                dr: None,
+                switch: crate::electrical_model::SwitchSpec::default(),
                 notes: String::new(),
                 wiring: Some(Wiring::assumed(kind, 1)),
             });

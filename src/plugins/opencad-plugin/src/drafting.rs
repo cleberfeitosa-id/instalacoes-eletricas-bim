@@ -151,6 +151,19 @@ pub fn unifilar_entities(
         UNIFILAR_TEXT,
         UNIFILAR_LAYER,
     ));
+    if board.dps.is_declared() {
+        entities.push(text_entity(
+            [x + 4.0, y - 5.5, z],
+            format!(
+                "{} · {} kA · Up {} kV",
+                board.dps.kind.label(),
+                board.dps.in_ka,
+                board.dps.up_kv
+            ),
+            UNIFILAR_TEXT,
+            UNIFILAR_LAYER,
+        ));
+    }
 
     for (index, circuit) in circuits.iter().enumerate() {
         let row_y = y - UNIFILAR_SPACING * (index as f64 + 1.0) - 2.0;
@@ -165,7 +178,7 @@ pub fn unifilar_entities(
             })
             .unwrap_or(Phase::Auto);
         let label = format!(
-            "{} · {} · {} A · {} mm² · ΔU {}%",
+            "{} · {} · {} A · {} mm² · ΔU {}%{}",
             circuit.id,
             circuit.name,
             calc.map(|calc| format!("{:.1}", calc.current_a))
@@ -174,6 +187,11 @@ pub fn unifilar_entities(
                 .unwrap_or_else(|| "—".into()),
             calc.map(|calc| format!("{:.2}", calc.voltage_drop_pct))
                 .unwrap_or_else(|| "—".into()),
+            if circuit.switch.mode == crate::electrical_model::SwitchMode::Simples {
+                String::new()
+            } else {
+                format!(" · {}", circuit.switch.mode.label())
+            },
         );
         entities.push(line_entity(
             [x, row_y, z],
@@ -204,6 +222,111 @@ pub fn unifilar_entities(
         ));
     }
 
+    entities
+}
+
+/// Diagrama multifilar esquemático: um traço por condutor do circuito.
+///
+/// O desenho é derivado da composição declarada (fases, neutro, PE, retornos
+/// e viajantes) e do resultado do cálculo; não substitui o esquema detalhado
+/// de cada trecho.
+pub fn multifilar_entities(
+    project: &ElectricalProject,
+    board: &Board,
+    origin: [f64; 3],
+) -> Vec<EntityType> {
+    let [x, y, z] = origin;
+    let circuits = project.board_circuits(&board.id);
+    let mut entities = Vec::new();
+    let voltage = project
+        .board_voltage(board)
+        .map(|value| format!("{value:.0} V"))
+        .unwrap_or_else(|| "tensão não configurada".into());
+    entities.push(text_entity(
+        [x, y + 6.0, z],
+        format!("{} — {} — {} — MULTIFILAR", board.id, board.name, voltage),
+        UNIFILAR_TEXT * 1.3,
+        UNIFILAR_LAYER,
+    ));
+    if board.dps.is_declared() {
+        entities.push(text_entity(
+            [x, y + 2.0, z],
+            format!(
+                "{} · In {} kA · Up {} kV",
+                board.dps.kind.label(),
+                board.dps.in_ka,
+                board.dps.up_kv
+            ),
+            UNIFILAR_TEXT,
+            UNIFILAR_LAYER,
+        ));
+    }
+
+    let mut row_y = y - 4.0;
+    for circuit in circuits {
+        let wiring = circuit.effective_wiring();
+        let calc = project.calc_for(&circuit.id);
+        let section = calc
+            .map(|calc| format!("{:.1}", calc.section_mm2))
+            .unwrap_or_else(|| "—".into());
+        entities.push(text_entity(
+            [x, row_y, z],
+            format!("{} · {} · {} mm²", circuit.id, circuit.name, section),
+            UNIFILAR_TEXT,
+            UNIFILAR_LAYER,
+        ));
+        row_y -= 4.0;
+        let mut conductors: Vec<(String, f64)> = Vec::new();
+        for index in 0..wiring.phases {
+            conductors.push((format!("F{}", index + 1), 3.0));
+        }
+        if wiring.neutral {
+            conductors.push(("N".to_string(), 3.0));
+        }
+        if wiring.pe {
+            conductors.push(("PE".to_string(), 2.0));
+        }
+        for index in 0..wiring.returns {
+            conductors.push((format!("R{}", index + 1), 2.0));
+        }
+        for index in 0..wiring.travellers {
+            conductors.push((format!("V{}", index + 1), 2.0));
+        }
+        for (label, _) in &conductors {
+            entities.push(line_entity(
+                [x, row_y, z],
+                [x + UNIFILAR_BRANCH, row_y, z],
+                UNIFILAR_LAYER,
+            ));
+            entities.push(text_entity(
+                [x + UNIFILAR_BRANCH + 2.0, row_y - 0.8, z],
+                label.clone(),
+                UNIFILAR_TEXT * 0.8,
+                UNIFILAR_LAYER,
+            ));
+            row_y -= 1.6;
+        }
+        entities.push(text_entity(
+            [x, row_y - 1.0, z],
+            format!(
+                "{} condutor(es) · {} retorno(s) · {} viajante(s)",
+                conductors.len(),
+                wiring.returns,
+                wiring.travellers
+            ),
+            UNIFILAR_TEXT * 0.9,
+            UNIFILAR_LAYER,
+        ));
+        row_y -= UNIFILAR_SPACING;
+    }
+    if project.board_circuits(&board.id).is_empty() {
+        entities.push(text_entity(
+            [x, y - 6.0, z],
+            "Quadro sem circuitos".to_string(),
+            UNIFILAR_TEXT,
+            UNIFILAR_LAYER,
+        ));
+    }
     entities
 }
 
@@ -244,6 +367,8 @@ mod tests {
             grouped_circuits: 1,
             breaker_a: None,
             has_dr: false,
+            dr: None,
+            switch: crate::electrical_model::SwitchSpec::default(),
             notes: String::new(),
             wiring: None,
         });
@@ -305,6 +430,28 @@ mod tests {
             EntityType::Line(line) => line.common.layer == UNIFILAR_LAYER,
             _ => true,
         }));
+    }
+
+    #[test]
+    fn multifilar_draws_one_line_per_conductor() {
+        let project = project();
+        let board = project.find_board("QD1").unwrap();
+        let entities = multifilar_entities(&project, board, [0.0, 0.0, 0.0]);
+        // 1 fase + neutro + PE + 1 retorno (iluminação assumida) = 4 linhas.
+        let lines = entities
+            .iter()
+            .filter(|entity| matches!(entity, EntityType::Line(_)))
+            .count();
+        assert_eq!(lines, 4);
+        let texts: Vec<&str> = entities
+            .iter()
+            .filter_map(|entity| match entity {
+                EntityType::Text(text) => Some(text.value.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert!(texts.iter().any(|value| value.contains("MULTIFILAR")));
+        assert!(texts.iter().any(|value| value.contains("4 condutor(es)")));
     }
 
     #[test]

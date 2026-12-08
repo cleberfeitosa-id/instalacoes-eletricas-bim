@@ -19,7 +19,7 @@ use electric_calculation::{
     InstallationMethod, Insulation, SystemType,
 };
 
-pub const SCHEMA_VERSION: u16 = 3;
+pub const SCHEMA_VERSION: u16 = 4;
 pub const APP_ID: &str = "FEITOSA_ELEC";
 pub const PROJECT_RECORD: &str = "PROJECT";
 pub const MAX_NAME: usize = 80;
@@ -64,6 +64,10 @@ pub struct ElectricalProject {
     pub circuits: Vec<Circuit>,
     #[serde(default)]
     pub points: Vec<ElectricalPoint>,
+    /// Trechos de eletroduto declarados. Quando presentes, substituem a soma
+    /// dos percursos dos circuitos como quantitativo de eletroduto.
+    #[serde(default)]
+    pub conduits: Vec<ConduitRun>,
     #[serde(default)]
     pub calcs: Vec<CircuitCalc>,
 }
@@ -93,6 +97,7 @@ impl Default for ElectricalProject {
             last_calculated_at: String::new(),
             circuits: Vec::new(),
             points: Vec::new(),
+            conduits: Vec::new(),
             calcs: Vec::new(),
         }
     }
@@ -168,6 +173,27 @@ impl ElectricalProject {
             }
         }
         "QD9999".to_string()
+    }
+
+    // ── Trechos de eletroduto ───────────────────────────────────────────────
+
+    pub fn find_conduit(&self, id: &str) -> Option<&ConduitRun> {
+        self.conduits.iter().find(|run| run.id == id)
+    }
+
+    pub fn find_conduit_mut(&mut self, id: &str) -> Option<&mut ConduitRun> {
+        self.conduits.iter_mut().find(|run| run.id == id)
+    }
+
+    /// Próximo identificador livre na série T1, T2, ...
+    pub fn next_conduit_id(&self) -> String {
+        for index in 1..=9999u32 {
+            let candidate = format!("T{index}");
+            if self.find_conduit(&candidate).is_none() {
+                return candidate;
+            }
+        }
+        "T9999".to_string()
     }
 
     /// Tensão efetiva do quadro: override próprio ou tensão padrão do projeto.
@@ -521,6 +547,167 @@ pub struct BoardBalance {
     pub imbalance_pct: f64,
 }
 
+/// Tipo de proteção contra surtos instalada no quadro.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum DpsKind {
+    #[default]
+    None,
+    Type2,
+    Type3,
+}
+
+impl DpsKind {
+    pub fn label(self) -> &'static str {
+        match self {
+            DpsKind::None => "sem DPS",
+            DpsKind::Type2 => "DPS Tipo 2",
+            DpsKind::Type3 => "DPS Tipo 3",
+        }
+    }
+}
+
+/// DPS declarado no quadro. `in_ka` é a corrente nominal de descarga e
+/// `up_kv` a tensão residual; ambos são dados de projeto, não cálculo.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct DpsSpec {
+    #[serde(default)]
+    pub kind: DpsKind,
+    /// Corrente nominal de descarga In (kA).
+    #[serde(default)]
+    pub in_ka: f64,
+    /// Nível de proteção Up (kV).
+    #[serde(default)]
+    pub up_kv: f64,
+    /// Polos protegidos: 1, 2, 3 ou 4. 0 = derivar das fases do quadro.
+    #[serde(default)]
+    pub poles: u8,
+}
+
+impl Default for DpsSpec {
+    fn default() -> Self {
+        Self {
+            kind: DpsKind::None,
+            in_ka: 0.0,
+            up_kv: 0.0,
+            poles: 0,
+        }
+    }
+}
+
+impl DpsSpec {
+    pub fn is_declared(&self) -> bool {
+        self.kind != DpsKind::None
+    }
+}
+
+/// Tipo de comutação do circuito de iluminação.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum SwitchMode {
+    #[default]
+    Simples,
+    ThreeWay,
+    FourWay,
+}
+
+impl SwitchMode {
+    pub fn label(self) -> &'static str {
+        match self {
+            SwitchMode::Simples => "simples",
+            SwitchMode::ThreeWay => "three-way",
+            SwitchMode::FourWay => "four-way",
+        }
+    }
+
+    pub fn from_label(text: &str) -> Self {
+        match text.trim().to_ascii_lowercase().as_str() {
+            "three-way" | "three_way" | "3way" | "3w" => SwitchMode::ThreeWay,
+            "four-way" | "four_way" | "4way" | "4w" => SwitchMode::FourWay,
+            _ => SwitchMode::Simples,
+        }
+    }
+}
+
+/// Comutação declarada do circuito: modo e número de pontos de comando.
+///
+/// É a topologia mínima verificável sem modelar cada trecho: o número de
+/// interruptores e de viajantes precisa ser compatível com o modo.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct SwitchSpec {
+    #[serde(default)]
+    pub mode: SwitchMode,
+    /// Quantidade de interruptores no circuito (inclui os paralelos).
+    #[serde(default)]
+    pub points: u8,
+}
+
+impl Default for SwitchSpec {
+    fn default() -> Self {
+        Self {
+            mode: SwitchMode::Simples,
+            points: 0,
+        }
+    }
+}
+
+impl SwitchSpec {
+    /// Viajantes necessários: 2 no three-way; 2 + 2 por intermediário no
+    /// four-way (o primeiro e o último continuam three-way).
+    pub fn required_travellers(self) -> u8 {
+        match self.mode {
+            SwitchMode::Simples => 0,
+            SwitchMode::ThreeWay => 2,
+            SwitchMode::FourWay => 2 + 2 * self.points.saturating_sub(2),
+        }
+    }
+
+    pub fn required_points(self) -> u8 {
+        match self.mode {
+            SwitchMode::Simples => 0,
+            SwitchMode::ThreeWay => 2,
+            SwitchMode::FourWay => self.points.max(3),
+        }
+    }
+}
+
+/// Um trecho de eletroduto entre dois pontos do projeto.
+///
+/// `from`/`to` são referências livres (QD1, C1, "CAIXA-3", UUID de ponto).
+/// O trecho é compartilhado por todos os circuitos listados; o quantitativo
+/// conta seu comprimento uma única vez.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ConduitRun {
+    pub id: String,
+    #[serde(default)]
+    pub from: String,
+    #[serde(default)]
+    pub to: String,
+    pub length_m: f64,
+    #[serde(default)]
+    pub circuits: Vec<String>,
+    /// Diâmetro nominal declarado (mm); quando ausente, o quantitativo
+    /// sugere um diâmetro pela taxa de ocupação adotada.
+    #[serde(default)]
+    pub diameter_mm: Option<f64>,
+    #[serde(default)]
+    pub notes: String,
+}
+
+impl ConduitRun {
+    pub fn new(id: &str, from: &str, to: &str, length_m: f64) -> Self {
+        Self {
+            id: id.to_string(),
+            from: from.to_string(),
+            to: to.to_string(),
+            length_m,
+            circuits: Vec::new(),
+            diameter_mm: None,
+            notes: String::new(),
+        }
+    }
+}
+
 /// Quadro de distribuição ou de medidor.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Board {
@@ -536,6 +723,9 @@ pub struct Board {
     pub phases: u8,
     #[serde(default)]
     pub main_breaker_a: Option<f64>,
+    /// Proteção contra surtos declarada no quadro.
+    #[serde(default)]
+    pub dps: DpsSpec,
     #[serde(default)]
     pub notes: String,
 }
@@ -549,6 +739,7 @@ impl Board {
             voltage: CircuitVoltage::ProjectDefault,
             phases: 0,
             main_breaker_a: None,
+            dps: DpsSpec::default(),
             notes: String::new(),
         }
     }
@@ -589,6 +780,14 @@ pub struct Circuit {
     /// Dispositivo diferencial residual declarado no circuito.
     #[serde(default)]
     pub has_dr: bool,
+    /// Diferencial declarado com sensibilidade, polos e corrente. Quando
+    /// ausente e `has_dr` está marcado, vale o padrão (30 mA, polos
+    /// automáticos, corrente igual à do disjuntor).
+    #[serde(default)]
+    pub dr: Option<DrSpec>,
+    /// Topologia de comutação do circuito (simples, three-way, four-way).
+    #[serde(default)]
+    pub switch: SwitchSpec,
     #[serde(default)]
     pub notes: String,
     /// Composição de condutores declarada; quando ausente, é derivada do tipo.
@@ -596,7 +795,55 @@ pub struct Circuit {
     pub wiring: Option<Wiring>,
 }
 
+/// Diferencial residual declarado no circuito.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct DrSpec {
+    /// Sensibilidade (mA): 30, 100, 300 ou 500.
+    #[serde(default = "default_dr_sensitivity")]
+    pub sensitivity_ma: u16,
+    /// Polos: 2 ou 4. 0 = derivar das fases + neutro.
+    #[serde(default)]
+    pub poles: u8,
+    /// Corrente nominal do DR (A); quando ausente, acompanha o disjuntor.
+    #[serde(default)]
+    pub rated_a: Option<f64>,
+}
+
+fn default_dr_sensitivity() -> u16 {
+    30
+}
+
+impl Default for DrSpec {
+    fn default() -> Self {
+        Self {
+            sensitivity_ma: default_dr_sensitivity(),
+            poles: 0,
+            rated_a: None,
+        }
+    }
+}
+
 impl Circuit {
+    /// DR efetivo: `None` quando o circuito não declara diferencial.
+    pub fn effective_dr(&self) -> Option<DrSpec> {
+        if !self.has_dr {
+            return None;
+        }
+        Some(self.dr.unwrap_or_default())
+    }
+
+    /// Polos esperados do DR a partir das fases e do neutro.
+    pub fn expected_dr_poles(&self) -> u8 {
+        let wiring = self.effective_wiring();
+        if wiring.phases >= 3 {
+            4
+        } else if wiring.neutral {
+            2
+        } else {
+            wiring.phases
+        }
+    }
+
     pub fn effective_wiring(&self) -> Wiring {
         self.wiring
             .clone()
@@ -1111,7 +1358,8 @@ pub fn validate_point_inputs(
     power_factor: f64,
     description: &str,
 ) -> Result<(), String> {
-    if !power_w.is_finite() || power_w <= 0.0 || power_w > 100_000.0 {
+    // Interruptores não consomem: 0 W é válido e não entra na demanda.
+    if !power_w.is_finite() || !(0.0..=100_000.0).contains(&power_w) {
         return Err("Potência do ponto deve estar entre 0 e 100.000 W.".to_string());
     }
     if !power_factor.is_finite() || !(0.05..=1.0).contains(&power_factor) {
@@ -1172,13 +1420,13 @@ pub fn decode_project_record(chunks: &[Vec<u8>]) -> Result<ElectricalProject, Pr
         .unwrap_or(0);
     match schema {
         1 => migrate_v1(value),
-        2 => {
+        2 | 3 => {
             let mut project: ElectricalProject =
                 serde_json::from_value(value).map_err(|_| ProjectRecordError::InvalidJson)?;
             project.schema_version = SCHEMA_VERSION;
             Ok(project)
         }
-        3 => {
+        4 => {
             let project: ElectricalProject =
                 serde_json::from_value(value).map_err(|_| ProjectRecordError::InvalidJson)?;
             if project.schema_version != SCHEMA_VERSION {
@@ -1263,6 +1511,8 @@ fn migrate_v1(value: serde_json::Value) -> Result<ElectricalProject, ProjectReco
             grouped_circuits: 1,
             breaker_a: None,
             has_dr: false,
+            dr: None,
+            switch: SwitchSpec::default(),
             notes: "Migrado do schema v1; revise comprimento e método.".to_string(),
             wiring: None,
         });
@@ -1369,6 +1619,8 @@ mod tests {
             grouped_circuits: 1,
             breaker_a: None,
             has_dr: false,
+            dr: None,
+            switch: SwitchSpec::default(),
             notes: String::new(),
             wiring: None,
         });

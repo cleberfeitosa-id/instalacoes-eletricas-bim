@@ -15,7 +15,7 @@ O objetivo é apoiar o projeto elétrico de ponta a ponta: cadastro de pontos e 
 
 ## Plugin OpenCAD (runtime)
 
-O plugin nativo de projeto elétrico está em [`src/plugins/opencad-plugin/`](src/plugins/opencad-plugin/README.md). Ele já carrega no OpenCAD Studio 2026.49 com painel dockável, circuitos/pontos persistidos no DWG (XRecord + XDATA), quadros com hierarquia e balanceamento de fases, cálculo por circuito com seção mínima por tipo, verificação estruturada por regras, etiquetas/unifilar gerados do modelo e exportação CSV/Markdown com quantitativos. A prova de runtime, os números verificados e a limitação de leitura de painel do host estão em [`docs/runtime-plugin-opencad.md`](docs/runtime-plugin-opencad.md). A instalação no perfil do usuário está feita; a primeira carga exige aprovação no Plugin Manager.
+O plugin nativo de projeto elétrico está em [`src/plugins/opencad-plugin/`](src/plugins/opencad-plugin/README.md). Ele já carrega no OpenCAD Studio 2026.49 com painel dockável, circuitos/pontos persistidos no DWG (XRecord + XDATA), quadros com hierarquia, DPS e balanceamento de fases, DR e comutação declarados, trechos de eletroduto compartilhados, cálculo por circuito com seção mínima por tipo, verificação estruturada por regras, etiquetas/unifilar/multifilar gerados do modelo, exportação CSV/Markdown com quantitativos e 16 ferramentas de automação (API v25) que permitem montar o projeto inteiro sem GUI, por IA/MCP/CI. A prova de runtime, os números verificados e a limitação de leitura de painel do host estão em [`docs/runtime-plugin-opencad.md`](docs/runtime-plugin-opencad.md). A instalação no perfil do usuário está feita; a primeira carga exige aprovação no Plugin Manager.
 
 ## Primeiro marco
 

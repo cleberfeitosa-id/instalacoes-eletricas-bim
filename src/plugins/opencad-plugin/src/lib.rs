@@ -36,14 +36,15 @@ pub mod drafting;
 pub mod electrical_model;
 pub mod quantities;
 pub mod report;
+pub mod tools;
 
 use checks::{Finding, Severity};
 use electric_calculation::{InstallationMethod, Insulation, SystemType};
 use electrical_model::{
     decode_project_record, encode_project_record, short_uuid, validate_board_inputs,
     validate_circuit_inputs, validate_point_inputs, validate_project_inputs, validate_wiring,
-    Board, Circuit, CircuitKind, CircuitVoltage, ElectricalPoint, ElectricalProject, Phase,
-    PointKind, Wiring, APP_ID,
+    Board, Circuit, CircuitKind, CircuitVoltage, DpsSpec, ElectricalPoint, ElectricalProject,
+    Phase, PointKind, SwitchSpec, Wiring, APP_ID,
 };
 
 const PANEL_ID: &str = "projeto_eletrico";
@@ -67,6 +68,7 @@ const CMD_LOAD_BOARD: &str = "ELEC_LOAD_BOARD";
 const CMD_DELETE_BOARD: &str = "ELEC_DELETE_BOARD";
 const CMD_TAG_POINTS: &str = "ELEC_TAG_POINTS";
 const CMD_UNIFILAR: &str = "ELEC_UNIFILAR";
+const CMD_MULTIFILAR: &str = "ELEC_MULTIFILAR";
 const CMD_GO_FINDING: &str = "ELEC_GO_FINDING";
 
 const STATUS_ID: &str = "status";
@@ -530,6 +532,19 @@ impl BuiltinPlugin for ElectricalPlugin {
         Box::new(ElectricalModule)
     }
 
+    fn tools(&self) -> Vec<ocs_plugin_api::host::PluginTool> {
+        tools::definitions()
+    }
+
+    fn call_tool(
+        &mut self,
+        host: &mut dyn HostApi,
+        name: &str,
+        arguments: &str,
+    ) -> Result<String, String> {
+        tools::call(host, name, arguments)
+    }
+
     fn dispatch(&self, host: &mut dyn HostApi, cmd: &str) -> bool {
         if !cmd.starts_with("ELEC_") {
             return false;
@@ -555,6 +570,7 @@ impl BuiltinPlugin for ElectricalPlugin {
             CMD_DELETE_BOARD => command_delete_board(host),
             CMD_TAG_POINTS => command_tag_points(host),
             CMD_UNIFILAR => command_unifilar(host),
+            CMD_MULTIFILAR => command_multifilar(host),
             CMD_GO_FINDING => command_go_to_finding(host),
             _ => return false,
         };
@@ -1039,6 +1055,8 @@ fn command_add_circuit(host: &mut dyn HostApi) -> Result<(), String> {
         grouped_circuits: form.grouped_circuits,
         breaker_a: form.breaker_a,
         has_dr: form.has_dr,
+        dr: None,
+        switch: SwitchSpec::default(),
         notes: form.notes,
         wiring: Some(form.wiring),
     });
@@ -1681,7 +1699,7 @@ fn finding_index_from_text(text: &str) -> Option<usize> {
     text.split_whitespace().next()?.parse::<usize>().ok()
 }
 
-fn ensure_layer(host: &mut dyn HostApi, name: &str) {
+pub(crate) fn ensure_layer(host: &mut dyn HostApi, name: &str) {
     let _ = host.add_layer(LayerConfig {
         name: name.to_string(),
         color: None,
@@ -1698,7 +1716,7 @@ fn ensure_layer(host: &mut dyn HostApi, name: &str) {
 
 /// Remove as entidades de uma camada gerada pelo plugin.
 /// Retorna 0 quando o host não suporta consulta — nesse caso nada é apagado.
-fn clear_layer_entities(host: &mut dyn HostApi, layer: &str) -> usize {
+pub(crate) fn clear_layer_entities(host: &mut dyn HostApi, layer: &str) -> usize {
     let layer_json = serde_json::to_string(layer).unwrap_or_else(|_| "\"\"".to_string());
     let query = format!("{{\"layer\":{layer_json},\"limit\":10000}}");
     let Ok(page) = host.query_entities(&query) else {
@@ -1738,6 +1756,7 @@ fn command_add_board(host: &mut dyn HostApi) -> Result<(), String> {
         },
         phases,
         main_breaker_a: breaker,
+        dps: DpsSpec::default(),
         notes: String::new(),
     });
     project.touch();
@@ -1884,15 +1903,28 @@ fn command_tag_points(host: &mut dyn HostApi) -> Result<(), String> {
 struct UnifilarCommand {
     project: ElectricalProject,
     board: Board,
+    multifilar: bool,
 }
 
 impl InteractiveCommand for UnifilarCommand {
     fn prompt(&self) -> String {
-        format!("Ponto de inserção do unifilar do {}:", self.board.id)
+        format!(
+            "Ponto de inserção do {} do {}:",
+            if self.multifilar {
+                "multifilar"
+            } else {
+                "unifilar"
+            },
+            self.board.id
+        )
     }
 
     fn on_point(&mut self, pt: [f64; 3]) -> CommandStep {
-        let entities = drafting::unifilar_entities(&self.project, &self.board, pt);
+        let entities = if self.multifilar {
+            drafting::multifilar_entities(&self.project, &self.board, pt)
+        } else {
+            drafting::unifilar_entities(&self.project, &self.board, pt)
+        };
         if entities.is_empty() {
             CommandStep::Cancel
         } else {
@@ -1902,9 +1934,17 @@ impl InteractiveCommand for UnifilarCommand {
 }
 
 fn command_unifilar(host: &mut dyn HostApi) -> Result<(), String> {
+    command_diagram(host, false)
+}
+
+fn command_multifilar(host: &mut dyn HostApi) -> Result<(), String> {
+    command_diagram(host, true)
+}
+
+fn command_diagram(host: &mut dyn HostApi, multifilar: bool) -> Result<(), String> {
     let project = load_project(host)?;
     if project.boards.is_empty() {
-        return Err("cadastre um quadro antes de gerar o unifilar.".to_string());
+        return Err("cadastre um quadro antes de gerar o diagrama.".to_string());
     }
     let board_id = selected_board_id(&project)?;
     let board = project
@@ -1912,10 +1952,16 @@ fn command_unifilar(host: &mut dyn HostApi) -> Result<(), String> {
         .cloned()
         .ok_or_else(|| format!("quadro {board_id} não encontrado"))?;
     ensure_layer(host, drafting::UNIFILAR_LAYER);
-    host.start_interactive(Box::new(UnifilarCommand { project, board }));
-    host.push_info(
-        "Elétrica: clique no ponto de inserção do unifilar (a camada ELEC-UNIFILAR foi criada).",
-    );
+    host.start_interactive(Box::new(UnifilarCommand {
+        project,
+        board,
+        multifilar,
+    }));
+    host.push_info(if multifilar {
+        "Elétrica: clique no ponto de inserção do multifilar (camada ELEC-UNIFILAR)."
+    } else {
+        "Elétrica: clique no ponto de inserção do unifilar (a camada ELEC-UNIFILAR foi criada)."
+    });
     Ok(())
 }
 
@@ -1965,7 +2011,7 @@ fn command_go_to_finding(host: &mut dyn HostApi) -> Result<(), String> {
     Ok(())
 }
 
-fn load_project(host: &dyn HostApi) -> Result<ElectricalProject, String> {
+pub(crate) fn load_project(host: &dyn HostApi) -> Result<ElectricalProject, String> {
     match host.read_xrecord(&[APP_ID], electrical_model::PROJECT_RECORD) {
         Ok(entries) => {
             let chunks: Vec<Vec<u8>> = entries
@@ -1995,7 +2041,7 @@ fn is_missing_record_error(error: &str) -> bool {
         || error.contains("nao encontrad")
 }
 
-fn save_project(
+pub(crate) fn save_project(
     host: &mut dyn HostApi,
     project: &ElectricalProject,
     undo_label: &str,
@@ -2004,7 +2050,7 @@ fn save_project(
     store_project_no_undo(host, project)
 }
 
-fn store_project_no_undo(
+pub(crate) fn store_project_no_undo(
     host: &mut dyn HostApi,
     project: &ElectricalProject,
 ) -> Result<(), String> {
@@ -2026,7 +2072,7 @@ fn store_project_no_undo(
     }
 }
 
-fn refresh_data(
+pub(crate) fn refresh_data(
     host: &mut dyn HostApi,
     project: &ElectricalProject,
     preferred_circuit: Option<&str>,
@@ -3009,7 +3055,7 @@ fn insulation_from_index(index: usize) -> Insulation {
     }
 }
 
-fn unique_selection(host: &dyn HostApi) -> Vec<Handle> {
+pub(crate) fn unique_selection(host: &dyn HostApi) -> Vec<Handle> {
     let mut handles = Vec::new();
     for handle in host.selection() {
         if !handle.is_null() && !handles.contains(&handle) {
@@ -3023,7 +3069,7 @@ fn unique_selection(host: &dyn HostApi) -> Vec<Handle> {
 // XDATA das entidades
 // ---------------------------------------------------------------------------
 
-fn point_record(point: &ElectricalPoint) -> ExtendedDataRecord {
+pub(crate) fn point_record(point: &ElectricalPoint) -> ExtendedDataRecord {
     let fields = [
         "2".to_string(),
         point.uuid.clone(),
@@ -3040,7 +3086,7 @@ fn point_record(point: &ElectricalPoint) -> ExtendedDataRecord {
     record
 }
 
-fn read_entity_uuid(host: &dyn HostApi, handle: Handle) -> Option<String> {
+pub(crate) fn read_entity_uuid(host: &dyn HostApi, handle: Handle) -> Option<String> {
     let record = host.read_record(handle, APP_ID)?;
     let values: Vec<&str> = record
         .values
@@ -3082,7 +3128,7 @@ fn file_stem(path: &Path) -> String {
         .to_string()
 }
 
-fn write_reports(
+pub(crate) fn write_reports(
     host: &dyn HostApi,
     project: &ElectricalProject,
     requested: &str,

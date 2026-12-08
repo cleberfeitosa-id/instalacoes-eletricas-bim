@@ -107,6 +107,8 @@ pub fn run(project: &ElectricalProject) -> Vec<Finding> {
     project_rules(project, &mut findings);
     board_rules(project, &mut findings);
     circuit_rules(project, &mut findings);
+    protection_rules(project, &mut findings);
+    conduit_rules(project, &mut findings);
     point_rules(project, &mut findings);
     findings.sort_by(|a, b| {
         a.severity
@@ -588,6 +590,269 @@ fn circuit_rules(project: &ElectricalProject, out: &mut Vec<Finding>) {
     }
 }
 
+fn protection_rules(project: &ElectricalProject, out: &mut Vec<Finding>) {
+    for circuit in &project.circuits {
+        if let Some(dr) = circuit.effective_dr() {
+            let breaker = project.calc_for(&circuit.id).map(|calc| calc.breaker_a);
+            if let (Some(rated), Some(breaker)) = (dr.rated_a, breaker) {
+                if rated + 0.001 < breaker {
+                    out.push(
+                        Finding::new(
+                            "DR-001",
+                            Severity::Error,
+                            format!(
+                                "Circuito {}: DR de {rated:.0} A é menor que o disjuntor de {breaker:.0} A.",
+                                circuit.id
+                            ),
+                            "Adote DR com corrente nominal igual ou superior à do disjuntor.",
+                            "NBR 5410 6.3.5 — proteção diferencial",
+                        )
+                        .circuit(&circuit.id),
+                    );
+                }
+            }
+            let expected = circuit.expected_dr_poles();
+            if dr.poles != 0 && dr.poles < expected {
+                out.push(
+                    Finding::new(
+                        "DR-002",
+                        Severity::Error,
+                        format!(
+                            "Circuito {}: DR de {} polo(s) para uma configuração que pede {expected}.",
+                            circuit.id, dr.poles
+                        ),
+                        "Declare DR com os polos necessários (fases + neutro).",
+                        "critério do projeto — proteção diferencial",
+                    )
+                    .circuit(&circuit.id),
+                );
+            }
+            if !matches!(dr.sensitivity_ma, 30 | 100 | 300 | 500) {
+                out.push(
+                    Finding::new(
+                        "DR-003",
+                        Severity::Warning,
+                        format!(
+                            "Circuito {}: sensibilidade de {} mA fora dos valores usuais (30/100/300/500).",
+                            circuit.id, dr.sensitivity_ma
+                        ),
+                        "Confirme a sensibilidade adotada e registre a justificativa.",
+                        "critério do projeto — proteção diferencial",
+                    )
+                    .circuit(&circuit.id),
+                );
+            }
+        }
+    }
+
+    for board in &project.boards {
+        if !board.dps.is_declared() {
+            if !project.board_circuits(&board.id).is_empty() {
+                out.push(Finding::new(
+                    "DPS-001",
+                    Severity::Info,
+                    format!("Quadro {} sem DPS declarado.", board.id),
+                    "Avalie a necessidade de proteção contra surtos e declare o dispositivo.",
+                    "NBR 5410 6.3.5.2 / NBR 5419 — avaliação no caso",
+                ));
+            }
+            continue;
+        }
+        let dps = board.dps;
+        if dps.in_ka <= 0.0 || dps.up_kv <= 0.0 {
+            out.push(Finding::new(
+                "DPS-002",
+                Severity::Warning,
+                format!(
+                    "Quadro {}: DPS {} sem In (kA) ou Up (kV) declarados.",
+                    board.id,
+                    dps.kind.label()
+                ),
+                "Informe a corrente nominal de descarga e o nível de proteção do DPS.",
+                "critério do projeto — proteção contra surtos",
+            ));
+        }
+        let expected = if project.board_phases(board) >= 3 {
+            4
+        } else {
+            2
+        };
+        if dps.poles != 0 && dps.poles < expected {
+            out.push(Finding::new(
+                "DPS-003",
+                Severity::Warning,
+                format!(
+                    "Quadro {}: DPS de {} polo(s) para um quadro que pede {expected}.",
+                    board.id, dps.poles
+                ),
+                "Declare DPS com proteção em todos os condutores ativos e neutro.",
+                "critério do projeto — proteção contra surtos",
+            ));
+        }
+    }
+
+    for circuit in &project.circuits {
+        let spec = circuit.switch;
+        if spec.mode == crate::electrical_model::SwitchMode::Simples {
+            continue;
+        }
+        let required_points = spec.required_points();
+        if spec.points < required_points {
+            out.push(
+                Finding::new(
+                    "CMD-001",
+                    Severity::Error,
+                    format!(
+                        "Circuito {} em {} declara {} ponto(s) de comando; o mínimo é {required_points}.",
+                        circuit.id,
+                        spec.mode.label(),
+                        spec.points
+                    ),
+                    "Informe a quantidade de interruptores do comando ou revise o modo.",
+                    "critério do projeto — topologia de comando",
+                )
+                .circuit(&circuit.id),
+            );
+        }
+        let required_travellers = spec.required_travellers();
+        let declared_travellers = circuit.effective_wiring().travellers;
+        if declared_travellers != required_travellers {
+            out.push(
+                Finding::new(
+                    "CMD-002",
+                    Severity::Error,
+                    format!(
+                        "Circuito {} em {}: {} viajante(s) declarado(s), esperado(s) {required_travellers}.",
+                        circuit.id,
+                        spec.mode.label(),
+                        declared_travellers
+                    ),
+                    "Ajuste os viajantes na composição de condutores.",
+                    "critério do projeto — topologia de comando",
+                )
+                .circuit(&circuit.id),
+            );
+        }
+        let switch_points = project
+            .points_of(&circuit.id)
+            .iter()
+            .filter(|point| point.kind == PointKind::Interruptor)
+            .count();
+        if switch_points < usize::from(required_points) {
+            out.push(
+                Finding::new(
+                    "CMD-003",
+                    Severity::Warning,
+                    format!(
+                        "Circuito {} em {} tem {switch_points} interruptor(es) vinculado(s); esperado(s) {required_points}.",
+                        circuit.id,
+                        spec.mode.label()
+                    ),
+                    "Vincule os interruptores do comando ao circuito no desenho.",
+                    "critério do projeto — topologia de comando",
+                )
+                .circuit(&circuit.id),
+            );
+        }
+    }
+}
+
+fn conduit_rules(project: &ElectricalProject, out: &mut Vec<Finding>) {
+    for (index, run) in project.conduits.iter().enumerate() {
+        if run.length_m <= 0.0 || !run.length_m.is_finite() {
+            out.push(Finding::new(
+                "CON-001",
+                Severity::Error,
+                format!(
+                    "Trecho {} tem comprimento inválido ({:.2} m).",
+                    run.id, run.length_m
+                ),
+                "Informe o comprimento positivo do trecho.",
+                "critério do projeto — topologia de eletrodutos",
+            ));
+        }
+        if run.from.trim().is_empty() || run.to.trim().is_empty() {
+            out.push(Finding::new(
+                "CON-002",
+                Severity::Warning,
+                format!("Trecho {} sem origem ou destino declarado.", run.id),
+                "Nomeie as caixas/quadros de origem e destino do trecho.",
+                "critério do projeto — topologia de eletrodutos",
+            ));
+        }
+        if run.circuits.is_empty() {
+            out.push(Finding::new(
+                "CON-003",
+                Severity::Info,
+                format!("Trecho {} não compartilha nenhum circuito.", run.id),
+                "Vincule os circuitos que passam pelo trecho ou remova-o.",
+                "critério do projeto — topologia de eletrodutos",
+            ));
+        }
+        for circuit_id in &run.circuits {
+            if project.find_circuit(circuit_id).is_none() {
+                out.push(Finding::new(
+                    "CON-004",
+                    Severity::Error,
+                    format!(
+                        "Trecho {} referencia o circuito inexistente {circuit_id}.",
+                        run.id
+                    ),
+                    "Corrija a lista de circuitos do trecho.",
+                    "critério do projeto — topologia de eletrodutos",
+                ));
+            }
+        }
+        if project.conduits[..index]
+            .iter()
+            .any(|other| other.id == run.id)
+        {
+            out.push(Finding::new(
+                "CON-005",
+                Severity::Error,
+                format!("Identificador de trecho duplicado: {}.", run.id),
+                "Renomeie um dos trechos para manter a identidade única.",
+                "critério do projeto — topologia de eletrodutos",
+            ));
+        }
+    }
+
+    let quantities = crate::quantities::compute(project);
+    for line in &quantities.conduit_lines {
+        if line.fill_pct > crate::quantities::CONDUIT_FILL_LIMIT * 100.0 + 0.001 {
+            out.push(Finding::new(
+                "CON-006",
+                Severity::Error,
+                format!(
+                    "Trecho {} com ocupação estimada de {:.1}% (limite adotado {:.0}%).",
+                    line.id,
+                    line.fill_pct,
+                    crate::quantities::CONDUIT_FILL_LIMIT * 100.0
+                ),
+                format!(
+                    "Adote diâmetro nominal de {:.0} mm ou redistribua os circuitos.",
+                    line.suggested_mm
+                ),
+                "critério do projeto — taxa de ocupação",
+            ));
+        }
+        if let Some(declared) = line.declared_mm {
+            if declared + 0.01 < line.suggested_mm {
+                out.push(Finding::new(
+                    "CON-007",
+                    Severity::Warning,
+                    format!(
+                        "Trecho {} declara {declared:.0} mm; a ocupação pede {:.0} mm.",
+                        line.id, line.suggested_mm
+                    ),
+                    "Aumente o diâmetro declarado ou reduza a quantidade de cabos.",
+                    "critério do projeto — taxa de ocupação",
+                ));
+            }
+        }
+    }
+}
+
 fn point_rules(project: &ElectricalProject, out: &mut Vec<Finding>) {
     for point in &project.points {
         if project.find_circuit(&point.circuit_id).is_none() {
@@ -684,6 +949,8 @@ mod tests {
             grouped_circuits: 1,
             breaker_a: None,
             has_dr: false,
+            dr: None,
+            switch: crate::electrical_model::SwitchSpec::default(),
             notes: String::new(),
             wiring: Some(Wiring::assumed(CircuitKind::Iluminacao, 1)),
         });
@@ -799,6 +1066,8 @@ mod tests {
                 grouped_circuits: 1,
                 breaker_a: None,
                 has_dr: true,
+                dr: None,
+                switch: crate::electrical_model::SwitchSpec::default(),
                 notes: String::new(),
                 wiring: Some(Wiring::assumed(CircuitKind::Tug, 1)),
             });

@@ -9,19 +9,22 @@ circuito e dados de carga numa XDATA da própria entidade.
 > revisão por profissional habilitado nem constituem aprovação normativa.
 > As verificações apontam pendências; não emitem parecer de conformidade.
 
-## O que o plugin faz (v0.4.0)
+## O que o plugin faz (v0.5.0)
 
 | Área | Recurso |
 |---|---|
 | Projeto | tensão padrão, sistema, frequência, temperatura, concessionária, norma |
 | Quadros | cadastro de QD/QM com hierarquia (alimentador), fases, tensão própria e disjuntor geral |
-| Circuitos | tipo, quadro, fase (R/S/T/auto), comprimento, método (A1–D), isolação, agrupamento, DR, disjuntor manual, tensão própria |
+| Circuitos | tipo, quadro, fase (R/S/T/auto), comprimento, método (A1–D), isolação, agrupamento, DR declarado (sensibilidade/polos/corrente), disjuntor manual, tensão própria, comutação simples/three-way/four-way |
+| Quadros + DPS | hierarquia, fases, disjuntor geral e DPS declarado (tipo, In kA, Up kV, polos) |
 | Condutores | composição por função (fases, neutro, PE, retornos, viajantes) e reserva de orçamento |
-| Pontos | vínculo por seleção no desenho, potência, fp, ambiente, área molhada |
+| Pontos | vínculo por seleção no desenho ou handle, potência, fp, ambiente, área molhada |
+| Eletrodutos | trechos compartilhados entre circuitos, contados uma vez no quantitativo, com diâmetro declarado ou sugerido pela ocupação (40%) |
+| Automação | 16 ferramentas (`project_get`, `board_upsert`, `circuit_upsert`, `point_assign`, `calculate`, `verify`, `report_export`, `tag_points`, `diagram_draw`, `conduit_upsert`, `import_layers`, `import_json`, `export_json`, …) para IA, MCP e CI |
 | Cálculo | corrente, seção mínima por tipo, capacidade corrigida, disjuntor, queda de tensão, status por circuito |
 | Quadros | balanceamento automático de fases por demanda, desequilíbrio por quadro |
 | Verificações | 20+ regras com severidade, elemento afetado, ação e referência; navegação do achado até a entidade |
-| Desenho | etiquetas de circuito nos pontos e unifilar esquemático do quadro em camadas próprias |
+| Desenho | etiquetas de circuito nos pontos, unifilar e multifilar (um traço por condutor) do quadro em camadas próprias |
 | Entrega | resumo CSV, pontos CSV, quantitativos CSV e memorial Markdown com quadros, fases, condutores e pendências |
 
 ## Requisitos
@@ -104,6 +107,7 @@ Abra o painel pelo ribbon **Elétrica → Painel** ou pelo comando `ELEC_PANEL`.
 | `ELEC_HIGHLIGHT` | seleciona as entidades do circuito |
 | `ELEC_TAG_POINTS` | desenha as etiquetas de circuito nos pontos |
 | `ELEC_UNIFILAR` | insere o unifilar esquemático do quadro |
+| `ELEC_MULTIFILAR` | insere o multifilar do quadro (um traço por condutor) |
 | `ELEC_EXPORT` | exporta resumo, pontos, quantitativos e memorial |
 
 ## Regras de verificação
@@ -142,6 +146,23 @@ dependem apenas do modelo; o vínculo XDATA↔entidade é conferido no host.
 | `SEG-003` | erro | circuito sem condutor de proteção |
 | `SEG-004` | info | circuito de comando sem viajantes declarados |
 | `SEG-005` | info | TUE sem DR declarado |
+| `REV-001` | info | cálculo ainda não executado |
+| `DR-001` | erro | DR declarado com corrente menor que o disjuntor |
+| `DR-002` | erro | polos do DR incompatíveis com fases + neutro |
+| `DR-003` | aviso | sensibilidade de DR fora de 30/100/300/500 mA |
+| `DPS-001` | info | quadro sem DPS declarado |
+| `DPS-002` | aviso | DPS declarado sem In (kA) ou Up (kV) |
+| `DPS-003` | aviso | polos do DPS incompatíveis com o quadro |
+| `CMD-001` | erro | modo de comutação com menos interruptores que o mínimo |
+| `CMD-002` | erro | viajantes declarados diferentes dos exigidos pelo modo |
+| `CMD-003` | aviso | comutação sem interruptores vinculados no desenho |
+| `CON-001` | erro | trecho de eletroduto com comprimento inválido |
+| `CON-002` | aviso | trecho sem origem ou destino |
+| `CON-003` | info | trecho que não compartilha nenhum circuito |
+| `CON-004` | erro | trecho referenciando circuito inexistente |
+| `CON-005` | erro | identificador de trecho duplicado |
+| `CON-006` | erro | ocupação do eletroduto acima do limite adotado (40%) |
+| `CON-007` | aviso | diâmetro declarado menor que o exigido pela ocupação |
 | `XDT-001/002` | aviso | XDATA da entidade diverge do projeto / entidade ausente |
 
 Limites declarados: seção mínima por tipo (iluminação/comando 1,5 mm²,
@@ -155,42 +176,87 @@ etiquetas são desenhos derivados do modelo — a fonte continua sendo o modelo.
 
 - Comprimento de condutor = percurso **declarado** do circuito × número de
   condutores da função × (1 + reserva%). Não é medição geométrica.
-- Eletroduto = soma dos percursos declarados; compartilhamento entre circuitos
-  ainda não é modelado, então o valor é um piso.
+- Eletroduto = soma dos **trechos** declarados, cada trecho contado uma única
+  vez mesmo quando compartilhado por vários circuitos. Sem trechos declarados,
+  o total é um piso pela soma dos percursos dos circuitos.
+- Diâmetro do trecho: usa o declarado ou sugere o menor comercial pela taxa de
+  ocupação adotada (40% da seção interna); `CON-006/007` apontam o que não
+  fecha.
 - Caixas = pontos vinculados; disjuntores = quantidade por corrente nominal
-  calculada.
+  calculada; DRs por sensibilidade; quadros com DPS declarado; circuitos por
+  modo de comutação.
 
 ## Persistência
 
 - **Projeto**: XRecord `PROJECT` sob o dicionário `FEITOSA_ELEC`, JSON em
-  chunks de 127 bytes, schema **v3**. Migra automaticamente v1 e v2
-  (projetos antigos entram sem quadro e sem composição de condutores; as
-  verificações apontam o que falta).
+  chunks de 127 bytes, schema **v4**. Migra automaticamente v1, v2 e v3
+  (projetos antigos entram sem trechos, DPS, DR estruturado e comutação; as
+  verificações apontam o que falta). `export_json`/`import_json` permitem
+  versionar o modelo fora do DWG; a importação valida quadros, circuitos e
+  pontos antes de gravar.
 - **Ponto**: XDATA `FEITOSA_ELEC` na entidade, campos
   `["2", uuid, circuito, tipo, potência, fp, descrição]`.
 - Alterações de entrada incrementam `revision` e invalidam o cálculo; o
   resultado guarda a revisão que o produziu.
 
+## Ferramentas de automação (API v25)
+
+O plugin declara 16 ferramentas que o host lista em `plugins` e executa por
+`plugin_call` (uma chamada = um passo de undo). Elas não leem o espelho do
+painel: cada ferramenta carrega o projeto do XRecord, valida os argumentos e
+grava. É o caminho para IA, MCP e CI sem GUI — inclusive em `--serve`.
+
+| Ferramenta | Uso |
+|---|---|
+| `project_get` / `project_set` | ler o modelo completo / configurar nome, tensão, sistema, frequência, temperatura, concessionária, norma |
+| `board_upsert` | criar/atualizar quadro com hierarquia, fases, disjuntor geral e DPS |
+| `circuit_upsert` / `circuit_delete` | criar/editar circuito (DR, comutação, condutores) / excluir sem pontos |
+| `point_assign` / `point_clear` | vincular handles (ou a seleção) a um circuito com XDATA / remover vínculo |
+| `conduit_upsert` | trecho de eletroduto compartilhado entre circuitos |
+| `calculate` / `verify` | dimensionar e gravar / rodar regras e conferir XDATA↔desenho |
+| `tag_points` / `diagram_draw` | etiquetas nos pontos / unifilar ou multifilar do quadro na origem informada |
+| `report_export` | resumo, pontos, quantitativos (CSV) e memorial (Markdown) |
+| `import_layers` | classificar entidades pela camada e vinculá-las a um circuito |
+| `export_json` / `import_json` | versionar/reimportar o projeto com validação |
+
+Exemplo headless (`OpenCADStudio --serve`, uma requisição JSON por linha):
+
+```json
+{"protocol":1,"request_id":"1","op":"plugin_call","document_id":2,
+ "plugin":"com.feitosa.eletrico","tool":"board_upsert",
+ "arguments":{"id":"QD1","name":"Geral","phases":1,"main_breaker_a":40}}
+```
+
+`plugins` mostra o `input_schema` de cada ferramenta; o host recusa argumentos
+fora do schema antes de chamar o plugin.
+
 ## Limitação relevante do host
 
 O host 2026.49 não oferece `panel_snapshot_for_plugin` a plugins
 out-of-process (“Authenticated panel snapshots are not supported by this
-host”). Por isso o plugin mantém um espelho dos campos do painel alimentado
-por `HostNotification::PanelAction` (`on_notification`) e usa esse espelho nos
-comandos. Consequência prática: **editar valores pelo painel**; comandos de
-cálculo/verificação/exportação funcionam sem o painel, mas criação/edição de
-quadros, circuitos e atribuição de pontos leem o último estado do painel.
+host”). Por isso os **comandos** mantêm um espelho dos campos do painel
+alimentado por `HostNotification::PanelAction` (`on_notification`) e usam esse
+espelho. Consequência prática para o uso por comandos: **editar valores pelo
+painel**; cálculo/verificação/exportação funcionam sem ele. As **ferramentas**
+não têm essa dependência — criam e editam o modelo direto no XRecord, e são o
+caminho recomendado para automação sem GUI.
 
 ## Verificação executada
 
 - `cargo test` no núcleo: **11 testes** (Tabelas 35/36/37, fatores, seção
   mínima, limite de queda customizável, fórmulas mono/trifásica).
-- `cargo test` no plugin: **44 testes** (modelo, migração v1/v2, serialização
-  XRecord, balanceamento de fases, regras de verificação, quantitativos,
-  relatórios, etiquetas/unifilar, unicidade de IDs do painel).
-- Runtime no host: provado na v0.3.0 em perfil isolado (XDATA, cálculo,
-  exportação, salvar/reabrir DWG). **A v0.4.0 ainda não foi recarregada no
-  host**; o `docs/runtime-plugin-opencad.md` lista o roteiro de revalidação.
+- `cargo test` no plugin: **57 testes** (modelo, migração v1/v2/v3, DPS, DR,
+  comutação, trechos compartilhados, balanceamento de fases, regras,
+  quantitativos, relatórios, etiquetas/unifilar/multifilar, ferramentas com um
+  host em memória, unicidade de IDs do painel).
+- `cargo clippy --all-targets`: sem avisos.
+- Runtime no host 2026.49 por `--serve` (perfil isolado, sem janela), v0.5.0:
+  documento novo → quadro com DPS → 2 circuitos (three-way e DR) → trecho
+  compartilhado → 5 pontos → cálculo (C1 e C2 OK) → verificação (0 erro,
+  0 aviso) → etiquetas (5) → unifilar (20 entidades) → multifilar → 4
+  relatórios → salvar DWG → reabrir em outra instância com projeto, pontos,
+  cálculo e camadas idênticos. Undo após redesenhar o unifilar restaura as 24
+  entidades anteriores. Detalhes em `docs/runtime-plugin-opencad.md`.
 
 ## Build e testes
 

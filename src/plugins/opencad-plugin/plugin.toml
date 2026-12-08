@@ -1,7 +1,7 @@
 [plugin]
 id = "com.feitosa.eletrico"
 name = "Elétrica — Projeto e Cálculo"
-version = "0.4.0"
+version = "0.5.0"
 description = "Projeto elétrico vinculado ao desenho: circuitos, pontos, cálculo e relatório."
 author = "Cleber Feitosa"
 license = "GPL-3.0-only"

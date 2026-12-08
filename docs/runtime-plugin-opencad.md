@@ -89,3 +89,66 @@ Se `query_entities`, `entities_batch` ou `add_entities` não estiverem
 disponíveis no host out-of-process desta versão, as etiquetas/unifilar devem
 falhar com mensagem clara (e não corromper o projeto) — é o ponto de contrato
 a verificar primeiro.
+
+## v0.5.0 — ferramentas de automação (API v25), trechos, DPS/DR e multifilar
+
+**Status:** validado no host real 2026.49 (`build_rev b261dd3c`, API 46) por
+`OpenCADStudio --serve`, em perfil isolado (`OCS_PLUGINS_DIR` + `HOME` próprios,
+`plugin.lock.json` com o hash do binário e consentimento explícito de teste).
+Nenhuma escrita no perfil comum foi feita nesta rodada.
+
+### Contrato do host confirmado
+
+- `query_entities` por camada, `entities_batch` e `add_entities` **funcionam**
+  no caminho out-of-process desta versão. As etiquetas e os diagramas usam
+  esses três e não precisam de `start_interactive` quando chamados como
+  ferramenta.
+- `plugins` lista o plugin carregado com `api_version: 46` e as 16 ferramentas;
+  `plugin_call` valida `arguments` contra o `input_schema` antes de chamar o
+  plugin. `--serve` já entra com a automação habilitada (`control.enabled`).
+- `plugin.lock.json` v1 aceita entradas `{sha256, library, version,
+  repository}`. Sem entrada aprovada o plugin **não carrega** em `--serve`
+  (não há GUI para o diálogo de consentimento); o carregamento aparece no
+  stderr como `Loaded plugin: Elétrica — Projeto e Cálculo (com.feitosa.eletrico 0.5.0)`.
+
+### Fluxo executado (E2E, uma sessão `--serve` + reabertura em outra)
+
+1. Documento novo; 5 círculos por `run CIRCLE`.
+2. `project_set` (220 V, monofásico, 60 Hz, 30 °C, Enel Ceará, NBR 5410).
+3. `board_upsert` QD1 (1F, 40 A, DPS Tipo 2 · 40 kA · 1,5 kV · 2P).
+4. `circuit_upsert` C1 (iluminação, 20 m, B1, three-way com 2 pontos) e C2
+   (TUG, 15 m, DR 30 mA 2P).
+5. `conduit_upsert` T1 (QD1 → CAIXA-1, 12,5 m, compartilhado por C1 e C2).
+6. `point_assign`: 2 luminárias 60 W fp 0,92 (C1), 2 interruptores (0 W, C1),
+   1 tomada 2P+T 1200 W em área molhada (C2).
+7. `calculate`: C1 OK (10 A, 1,5 mm², queda 0,14%) e C2 OK (10 A, 2,5 mm²,
+   queda 0,57%).
+8. `verify`: **0 erros, 0 avisos** (comutação e DR agora fecham: viajantes
+   assumidos pelo modo e interruptores vinculados).
+9. `tag_points`: 5 textos em `ELEC-ETIQUETAS`.
+10. `diagram_draw` unifilar na origem (100,0,0): 20 entidades em
+    `ELEC-UNIFILAR`; multifilar na origem (200,0,0): substitui as 20 por 24.
+11. `report_export`: resumo, pontos, quantitativos (CSV) e memorial (MD).
+12. `export_json`, `save` DWG (30.957 bytes); nova instância `open`: projeto,
+    5 pontos, cálculo atual, camadas e verificação idênticos.
+13. **Undo e camada:** redesenhar o unifilar cria 20 entidades e remove 24;
+    um `undo` restaura as 24 anteriores. `tag_points` + `undo` mantém a
+    camada consistente. As camadas `ELEC-ETIQUETAS` e `ELEC-UNIFILAR` não acumulam lixo.
+14. `import_json` do arquivo exportado: aceito, com o mesmo resumo.
+
+### Correções que o E2E forçou
+
+- Interruptor com 0 W era recusado por `validate_point_inputs` (a mensagem já
+  dizia "entre 0 e 100.000 W"). Agora 0 W é válido e não entra na demanda;
+  sem isso não era possível vincular os interruptores de um three-way.
+- `circuit_upsert` com comutação declarada e sem `wiring` explícito assumia 0
+  viajante e acusava CMD-002 no circuito recém-criado; os viajantes do modo
+  entram na composição assumida.
+- `installed_power_w` devolvia `-0.0` no JSON.
+
+### Pendências desta rodada
+
+- `import_layers` foi exercitado no host com `kind` explícito (o `--serve` não
+  cria camadas de projeto); a classificação por nome de camada está coberta no
+  teste unitário e falta um DWG real com camadas `LUMINARIA`/`TOMADA`.
+- A aprovação no perfil real continua pendente de decisão do usuário.
