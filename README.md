@@ -19,7 +19,8 @@ Release assets · OpenCAD Studio 2026.49 (plugin API 46).
 
 Electrical design in CAD is usually a pile of disconnected text, exploded
 symbols and manual spreadsheets. Commercial suites solve the workflow well —
-AltoQi **QiBuilder** is the reference benchmarked here (no affiliation, no
+AltoQi **Builder** (formerly QiBuilder) is the reference benchmarked here (no
+affiliation, no
 compatibility claim); this project is the open, automation-first alternative. This plugin keeps the **drawing as the source
 of truth** while making the model explicit:
 
