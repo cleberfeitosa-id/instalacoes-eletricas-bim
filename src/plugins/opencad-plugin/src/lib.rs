@@ -73,6 +73,9 @@ const CMD_MULTIFILAR: &str = "ELEC_MULTIFILAR";
 const CMD_GO_FINDING: &str = "ELEC_GO_FINDING";
 const CMD_ADD_CONDUIT: &str = "ELEC_ADD_CONDUIT";
 const CMD_TAG_CONDUITS: &str = "ELEC_TAG_CONDUITS";
+const CMD_SAVE_CONDUIT: &str = "ELEC_SAVE_CONDUIT";
+const CMD_DELETE_CONDUIT: &str = "ELEC_DELETE_CONDUIT";
+const CMD_SET_SYMBOL: &str = "ELEC_SET_SYMBOL";
 
 const STATUS_ID: &str = "status";
 const SELECTION_ID: &str = "selection_status";
@@ -83,6 +86,8 @@ const POINTS_SECTION: &str = "points_section";
 const CALC_SECTION: &str = "calc_section";
 const BOARDS_SECTION: &str = "boards_section";
 const FINDINGS_SECTION: &str = "findings_section";
+const CONDUITS_SECTION: &str = "conduits_section";
+const SYMBOLS_SECTION: &str = "symbols_section";
 
 /// Último estado conhecido dos campos do painel.
 ///
@@ -134,6 +139,14 @@ struct PanelDraft {
     point_wet: bool,
     finding_select: String,
     export_file: String,
+    cond_select: String,
+    cond_from: String,
+    cond_to: String,
+    cond_level: String,
+    cond_length: f64,
+    cond_material: String,
+    cond_circuits: String,
+    symbol_role: usize,
 }
 
 impl Default for PanelDraft {
@@ -181,6 +194,14 @@ impl Default for PanelDraft {
             point_wet: false,
             finding_select: String::new(),
             export_file: String::new(),
+            cond_select: String::new(),
+            cond_from: String::new(),
+            cond_to: String::new(),
+            cond_level: String::new(),
+            cond_length: 0.0,
+            cond_material: "PVC".to_string(),
+            cond_circuits: String::new(),
+            symbol_role: 0,
         }
     }
 }
@@ -427,6 +448,46 @@ impl PanelDraft {
                     self.finding_select = text;
                 }
             }
+            COND_SELECT_ID => {
+                if let Some((_, text)) = value_choice(value) {
+                    self.cond_select = text;
+                }
+            }
+            COND_FROM_ID => {
+                if let Some(text) = value_text(value) {
+                    self.cond_from = text;
+                }
+            }
+            COND_TO_ID => {
+                if let Some(text) = value_text(value) {
+                    self.cond_to = text;
+                }
+            }
+            COND_LEVEL_ID => {
+                if let Some(text) = value_text(value) {
+                    self.cond_level = text;
+                }
+            }
+            COND_LENGTH_ID => {
+                if let Some(number) = value_number(value) {
+                    self.cond_length = number;
+                }
+            }
+            COND_MATERIAL_ID => {
+                if let Some(text) = value_text(value) {
+                    self.cond_material = text;
+                }
+            }
+            COND_CIRCUITS_ID => {
+                if let Some(text) = value_text(value) {
+                    self.cond_circuits = text;
+                }
+            }
+            SYMBOL_ROLE_ID => {
+                if let Some((index, _)) = value_choice(value) {
+                    self.symbol_role = index.min(SYMBOL_ROLES.len() - 1);
+                }
+            }
             _ => {}
         }
     }
@@ -479,10 +540,40 @@ const POINT_WET_ID: &str = "point_wet";
 const FINDINGS_TABLE_ID: &str = "findings_table";
 const FINDING_SELECT_ID: &str = "finding_select";
 const FINDINGS_NOTE_ID: &str = "findings_note";
+const COND_SELECT_ID: &str = "cond_select";
+const COND_FROM_ID: &str = "cond_from";
+const COND_TO_ID: &str = "cond_to";
+const COND_LEVEL_ID: &str = "cond_level";
+const COND_LENGTH_ID: &str = "cond_length";
+const COND_MATERIAL_ID: &str = "cond_material";
+const COND_CIRCUITS_ID: &str = "cond_circuits";
+const SYMBOL_ROLE_ID: &str = "symbol_role";
+const SYMBOL_NOTE_ID: &str = "symbol_note";
 
 const METHOD_OPTIONS: [&str; 6] = ["A1", "A2", "B1", "B2", "C", "D"];
 const INSULATION_OPTIONS: [&str; 3] = ["PVC", "EPR", "XLPE"];
 const SYSTEM_OPTIONS: [&str; 2] = ["Monofásico", "Trifásico"];
+/// Papéis de símbolo (mesma ordem do seletor do painel e das ferramentas).
+const SYMBOL_ROLES: [&str; 8] = [
+    "luminaria",
+    "tomada",
+    "interruptor",
+    "tue",
+    "quadro",
+    "disjuntor",
+    "dr",
+    "dps",
+];
+const SYMBOL_ROLE_LABELS: [&str; 8] = [
+    "Luminária",
+    "Tomada",
+    "Interruptor",
+    "TUE / equipamento",
+    "Quadro",
+    "Disjuntor",
+    "DR",
+    "DPS",
+];
 
 static ICON_PANEL: &[u8] = include_bytes!("../assets/panel.svg");
 static ICON_CALC: &[u8] = include_bytes!("../assets/calc.svg");
@@ -574,6 +665,9 @@ impl BuiltinPlugin for ElectricalPlugin {
             CMD_TAG_POINTS => command_tag_points(host),
             CMD_ADD_CONDUIT => command_add_conduit(host),
             CMD_TAG_CONDUITS => command_tag_conduits(host),
+            CMD_SAVE_CONDUIT => command_save_conduit(host),
+            CMD_DELETE_CONDUIT => command_delete_conduit(host),
+            CMD_SET_SYMBOL => command_set_symbol(host),
             CMD_UNIFILAR => command_unifilar(host),
             CMD_MULTIFILAR => command_multifilar(host),
             CMD_GO_FINDING => command_go_to_finding(host),
@@ -746,15 +840,19 @@ fn panel_def() -> PanelDef {
                 },
                 DialogControl::row(vec![
                     primary_button("btn_add_circuit", "Adicionar", CMD_ADD_CIRCUIT),
-                    button("btn_load_circuit", "Carregar", CMD_LOAD_CIRCUIT),
+                    button("btn_load_circuit", "Recarregar", CMD_LOAD_CIRCUIT),
                     button("btn_delete_circuit", "Excluir", CMD_DELETE_CIRCUIT),
                 ]),
+                DialogControl::InfoText {
+                    text: "O circuito selecionado na lista é o alvo: Salvar grava nele, sem etapa de carregar. Recarregar traz os valores do modelo para o formulário.".into(),
+                    align_h: None,
+                },
             ],
             false,
         ))
         .with_control(fields(
             CIRCUIT_FORM_SECTION,
-            "Novo / editar circuito",
+            "Circuito (novo / selecionado)",
             vec![
                 text(C_NAME_ID, "Nome", ""),
                 choice(C_KIND_ID, "Tipo", CircuitKind::ALL.iter().map(|k| k.label().into()).collect(), 0),
@@ -820,6 +918,55 @@ fn panel_def() -> PanelDef {
                 },
             ],
             false,
+        ))
+        .with_control(fields(
+            CONDUITS_SECTION,
+            "Eletrodutos",
+            vec![
+                choice(COND_SELECT_ID, "Trecho", vec!["(nenhum trecho)".into()], 0),
+                text(COND_FROM_ID, "Origem (quadro/caixa)", ""),
+                text(COND_TO_ID, "Destino (caixa/quadro)", ""),
+                text(COND_LEVEL_ID, "Nível (Baixa, Teto, Piso...)", ""),
+                number(COND_LENGTH_ID, "Comprimento (m; 0 = medir do traçado)", 0.0, 0.0, Some(10_000.0), 0.1),
+                text(COND_MATERIAL_ID, "Material do eletroduto", "PVC"),
+                text(COND_CIRCUITS_ID, "Circuitos no trecho (C1, C2)", ""),
+                DialogControl::row(vec![
+                    primary_button("btn_save_conduit", "Salvar trecho", CMD_SAVE_CONDUIT),
+                    button("btn_delete_conduit", "Excluir", CMD_DELETE_CONDUIT),
+                ]),
+                DialogControl::row(vec![button(
+                    "btn_tag_conduits",
+                    "Indicação de condutores",
+                    CMD_TAG_CONDUITS,
+                )]),
+                DialogControl::InfoText {
+                    text: "Crie o trecho a partir das linhas/polilinhas selecionadas (Trecho, no ribbon). A indicação desenha os traços de condutores e a especificação do eletroduto sobre o traçado.".into(),
+                    align_h: None,
+                },
+            ],
+            true,
+        ))
+        .with_control(fields(
+            SYMBOLS_SECTION,
+            "Símbolos do projeto",
+            vec![
+                choice(
+                    SYMBOL_ROLE_ID,
+                    "Papel",
+                    SYMBOL_ROLE_LABELS.iter().map(|label| label.to_string()).collect(),
+                    0,
+                ),
+                DialogControl::row(vec![button(
+                    "btn_set_symbol",
+                    "Definir do bloco selecionado",
+                    CMD_SET_SYMBOL,
+                )]),
+                label(
+                    SYMBOL_NOTE_ID,
+                    "Sem bloco definido, o diagrama usa a biblioteca vetorial interna.",
+                ),
+            ],
+            true,
         ))
         .with_control(fields(
             CALC_SECTION,
@@ -1085,13 +1232,8 @@ fn command_add_circuit(host: &mut dyn HostApi) -> Result<(), String> {
 }
 fn command_save_circuit(host: &mut dyn HostApi) -> Result<(), String> {
     let mut project = load_project(host)?;
+    // O alvo é o circuito selecionado na lista; não há etapa de carregar.
     let circuit_id = selected_circuit_id(&project)?;
-    let bound = draft().c_bound_id.clone();
-    if bound != circuit_id {
-        return Err(format!(
-            "carregue o circuito {circuit_id} no formulário antes de salvar (o formulário mostra outro circuito)."
-        ));
-    }
     let form = read_circuit_form();
     validate_circuit_inputs(
         form.name.trim(),
@@ -2121,6 +2263,104 @@ fn command_tag_conduits(host: &mut dyn HostApi) -> Result<(), String> {
     Ok(())
 }
 
+/// Grava o trecho carregado no painel (origem/destino/nível/material/circuitos).
+fn command_save_conduit(host: &mut dyn HostApi) -> Result<(), String> {
+    let project = load_project(host)?;
+    let (selected, from, to, level, length, material, circuits) = {
+        let draft = draft();
+        (
+            draft.cond_select.clone(),
+            draft.cond_from.trim().to_string(),
+            draft.cond_to.trim().to_string(),
+            draft.cond_level.trim().to_string(),
+            draft.cond_length,
+            draft.cond_material.trim().to_string(),
+            draft.cond_circuits.clone(),
+        )
+    };
+    let id = selected.split_whitespace().next().unwrap_or("").to_string();
+    let existing = if id.is_empty() {
+        None
+    } else {
+        project.find_conduit(&id)
+    };
+    let length = if length > 0.0 {
+        length
+    } else {
+        existing.map(|run| run.length_m).unwrap_or(0.0)
+    };
+    let circuit_ids: Vec<String> = circuits
+        .split(',')
+        .map(|item| item.trim().to_string())
+        .filter(|item| !item.is_empty())
+        .collect();
+    let mut args = serde_json::json!({
+        "from": if from.is_empty() { "INICIO" } else { &from },
+        "to": if to.is_empty() { "FIM" } else { &to },
+        "level": level,
+        "material": if material.is_empty() { "PVC".to_string() } else { material },
+        "circuits": circuit_ids,
+    });
+    if !id.is_empty() {
+        args["id"] = serde_json::json!(id);
+    }
+    if length > 0.0 {
+        args["length_m"] = serde_json::json!(length);
+    }
+    let response = tools::call(host, "conduit_upsert", &args.to_string())?;
+    let value: serde_json::Value = serde_json::from_str(&response).unwrap_or_default();
+    host.push_info(&format!(
+        "Elétrica: trecho {} gravado ({} circuito(s)). Rode Condutores para a indicação.",
+        value["conduit_id"].as_str().unwrap_or("?"),
+        circuit_ids.len()
+    ));
+    Ok(())
+}
+
+fn command_delete_conduit(host: &mut dyn HostApi) -> Result<(), String> {
+    let mut project = load_project(host)?;
+    let selected = draft().cond_select.clone();
+    let id = selected.split_whitespace().next().unwrap_or("").to_string();
+    if id.is_empty() {
+        return Err("selecione um trecho antes de excluir.".to_string());
+    }
+    let before = project.conduits.len();
+    project.conduits.retain(|run| run.id != id);
+    if project.conduits.len() == before {
+        return Err(format!("trecho {id} não encontrado."));
+    }
+    project.touch();
+    save_project(host, &project, "Excluir trecho de eletroduto")?;
+    host.push_info(&format!("Elétrica: trecho {id} excluído."));
+    Ok(())
+}
+
+/// Usa o bloco selecionado no desenho como símbolo do papel escolhido.
+fn command_set_symbol(host: &mut dyn HostApi) -> Result<(), String> {
+    let role = SYMBOL_ROLES[(draft().symbol_role).min(SYMBOL_ROLES.len() - 1)];
+    let handles = unique_selection(host);
+    if handles.len() != 1 {
+        return Err(
+            "selecione exatamente um bloco no desenho para defini-lo como símbolo.".to_string(),
+        );
+    }
+    let found = host.entities_batch(&handles)?;
+    let block = found
+        .first()
+        .and_then(|entity| entity.as_ref())
+        .and_then(|entity| match entity {
+            EntityType::Insert(insert) => Some(insert.block_name.clone()),
+            _ => None,
+        })
+        .ok_or_else(|| "a entidade selecionada não é uma referência de bloco.".to_string())?;
+    let args = serde_json::json!({ "role": role, "block": block });
+    tools::call(host, "symbols_set", &args.to_string())?;
+    host.push_info(&format!(
+        "Elétrica: símbolo de {role} definido como o bloco '{block}'."
+    ));
+    Ok(())
+}
+
 fn command_go_to_finding(host: &mut dyn HostApi) -> Result<(), String> {
     let project = load_project(host)?;
     let stored = {
@@ -2242,6 +2482,17 @@ pub(crate) fn refresh_data(
         }
     });
     let (options, selected) = circuit_choice_options(project, preferred.as_deref());
+    let (conduit_options, conduit_selected, conduit_fields) = {
+        let preferred_conduit = {
+            let draft = draft();
+            if draft.cond_select.is_empty() {
+                None
+            } else {
+                Some(draft.cond_select.clone())
+            }
+        };
+        conduit_choice_options(project, preferred_conduit.as_deref())
+    };
     let (point_options, point_selected) = {
         let preferred_point = {
             let draft = draft();
@@ -2299,6 +2550,19 @@ pub(crate) fn refresh_data(
             .cloned()
             .unwrap_or_default();
         draft.export_file = export_path.clone();
+        let previous = draft.cond_select.clone();
+        draft.cond_select = conduit_options
+            .get(conduit_selected)
+            .cloned()
+            .unwrap_or_default();
+        if previous != draft.cond_select || draft.cond_from.is_empty() {
+            draft.cond_from = conduit_fields.0.clone();
+            draft.cond_to = conduit_fields.1.clone();
+            draft.cond_level = conduit_fields.2.clone();
+            draft.cond_length = conduit_fields.3;
+            draft.cond_material = conduit_fields.4.clone();
+            draft.cond_circuits = conduit_fields.5.clone();
+        }
     }
 
     let mut values: HashMap<String, DialogValue> = HashMap::new();
@@ -2338,6 +2602,37 @@ pub(crate) fn refresh_data(
                 DialogValue::Table(circuit_table_rows(project)),
             ),
         ]),
+    );
+    values.insert(
+        CONDUITS_SECTION.into(),
+        field_values(vec![
+            (
+                COND_SELECT_ID,
+                DialogValue::ChoiceOptions {
+                    options: conduit_options.clone(),
+                    selected_index: conduit_selected,
+                },
+            ),
+            (COND_FROM_ID, DialogValue::Text(conduit_fields.0.clone())),
+            (COND_TO_ID, DialogValue::Text(conduit_fields.1.clone())),
+            (COND_LEVEL_ID, DialogValue::Text(conduit_fields.2.clone())),
+            (COND_LENGTH_ID, DialogValue::Number(conduit_fields.3)),
+            (
+                COND_MATERIAL_ID,
+                DialogValue::Text(conduit_fields.4.clone()),
+            ),
+            (
+                COND_CIRCUITS_ID,
+                DialogValue::Text(conduit_fields.5.clone()),
+            ),
+        ]),
+    );
+    values.insert(
+        SYMBOLS_SECTION.into(),
+        field_values(vec![(
+            SYMBOL_NOTE_ID,
+            DialogValue::Text(symbol_note(project, symbol_role())),
+        )]),
     );
     values.insert(
         POINTS_SECTION.into(),
@@ -2393,6 +2688,17 @@ fn sync_all_forms(host: &mut dyn HostApi, project: &ElectricalProject) {
         }
     };
     let (options, selected) = circuit_choice_options(project, preferred.as_deref());
+    let (conduit_options, conduit_selected, conduit_fields) = {
+        let preferred_conduit = {
+            let draft = draft();
+            if draft.cond_select.is_empty() {
+                None
+            } else {
+                Some(draft.cond_select.clone())
+            }
+        };
+        conduit_choice_options(project, preferred_conduit.as_deref())
+    };
     let (point_options, point_selected) = {
         let preferred_point = {
             let draft = draft();
@@ -2465,6 +2771,19 @@ fn sync_all_forms(host: &mut dyn HostApi, project: &ElectricalProject) {
             .cloned()
             .unwrap_or_default();
         draft.export_file = export_path.clone();
+        let previous = draft.cond_select.clone();
+        draft.cond_select = conduit_options
+            .get(conduit_selected)
+            .cloned()
+            .unwrap_or_default();
+        if previous != draft.cond_select || draft.cond_from.is_empty() {
+            draft.cond_from = conduit_fields.0.clone();
+            draft.cond_to = conduit_fields.1.clone();
+            draft.cond_level = conduit_fields.2.clone();
+            draft.cond_length = conduit_fields.3;
+            draft.cond_material = conduit_fields.4.clone();
+            draft.cond_circuits = conduit_fields.5.clone();
+        }
     }
 
     let mut values: HashMap<String, DialogValue> = HashMap::new();
@@ -2545,6 +2864,37 @@ fn sync_all_forms(host: &mut dyn HostApi, project: &ElectricalProject) {
                 options: options.clone(),
                 selected_index: selected,
             },
+        )]),
+    );
+    values.insert(
+        CONDUITS_SECTION.into(),
+        field_values(vec![
+            (
+                COND_SELECT_ID,
+                DialogValue::ChoiceOptions {
+                    options: conduit_options.clone(),
+                    selected_index: conduit_selected,
+                },
+            ),
+            (COND_FROM_ID, DialogValue::Text(conduit_fields.0.clone())),
+            (COND_TO_ID, DialogValue::Text(conduit_fields.1.clone())),
+            (COND_LEVEL_ID, DialogValue::Text(conduit_fields.2.clone())),
+            (COND_LENGTH_ID, DialogValue::Number(conduit_fields.3)),
+            (
+                COND_MATERIAL_ID,
+                DialogValue::Text(conduit_fields.4.clone()),
+            ),
+            (
+                COND_CIRCUITS_ID,
+                DialogValue::Text(conduit_fields.5.clone()),
+            ),
+        ]),
+    );
+    values.insert(
+        SYMBOLS_SECTION.into(),
+        field_values(vec![(
+            SYMBOL_NOTE_ID,
+            DialogValue::Text(symbol_note(project, symbol_role())),
         )]),
     );
     values.insert(
@@ -2962,6 +3312,80 @@ fn selection_text(host: &dyn HostApi, project: &ElectricalProject) -> String {
         handles.len(),
         handles.len().saturating_sub(linked)
     )
+}
+
+/// Campos editáveis de um trecho: origem, destino, nível, comprimento,
+/// material e circuitos.
+type ConduitFields = (String, String, String, f64, String, String);
+
+/// Opções do seletor de trechos + campos do trecho escolhido.
+fn conduit_choice_options(
+    project: &ElectricalProject,
+    preferred: Option<&str>,
+) -> (Vec<String>, usize, ConduitFields) {
+    let mut options = vec!["(nenhum trecho)".to_string()];
+    for run in &project.conduits {
+        options.push(format!(
+            "{} · {}→{} · {:.1} m",
+            run.id,
+            if run.from.is_empty() { "?" } else { &run.from },
+            if run.to.is_empty() { "?" } else { &run.to },
+            run.length_m
+        ));
+    }
+    let preferred_id = preferred
+        .map(|text| text.split_whitespace().next().unwrap_or("").to_string())
+        .unwrap_or_default();
+    let selected = project
+        .conduits
+        .iter()
+        .position(|run| run.id == preferred_id)
+        .map(|index| index + 1)
+        .unwrap_or(0);
+    let fields = project
+        .conduits
+        .get(selected.saturating_sub(1))
+        .filter(|_| selected > 0)
+        .map(|run| {
+            (
+                run.from.clone(),
+                run.to.clone(),
+                run.level.clone(),
+                run.length_m,
+                if run.material.is_empty() {
+                    "PVC".to_string()
+                } else {
+                    run.material.clone()
+                },
+                run.circuits.join(", "),
+            )
+        })
+        .unwrap_or_else(|| {
+            (
+                String::new(),
+                String::new(),
+                String::new(),
+                0.0,
+                "PVC".to_string(),
+                String::new(),
+            )
+        });
+    (options, selected, fields)
+}
+
+fn symbol_role() -> &'static str {
+    SYMBOL_ROLES[(draft().symbol_role).min(SYMBOL_ROLES.len() - 1)]
+}
+
+fn symbol_note(project: &ElectricalProject, role: &str) -> String {
+    let label = SYMBOL_ROLE_LABELS[SYMBOL_ROLES
+        .iter()
+        .position(|item| *item == role)
+        .unwrap_or(0)];
+    match project.symbols.get(role) {
+        Some(block) => format!("Símbolo de {label}: bloco '{block}'."),
+        None => format!("Símbolo de {label}: biblioteca vetorial interna (selecione um bloco e defina para usar o do escritório)."),
+    }
 }
 
 fn circuit_choice_options(

@@ -216,6 +216,7 @@ pub fn definitions() -> Vec<PluginTool> {
                         "description": "Linhas/polilinhas que representam o traçado do trecho.",
                     },
                     "level": {"type": "string", "description": "Nível de instalação: Baixa, Média, Alta, Teto, Piso..."},
+                    "material": {"type": "string", "description": "Material do eletroduto: PVC, Aço, Corrugado..."},
                     "diameter_mm": {"type": ["number", "null"], "exclusiveMinimum": 0},
                     "notes": {"type": "string"},
                 }),
@@ -230,6 +231,17 @@ pub fn definitions() -> Vec<PluginTool> {
                     "conduit_id": {"type": "string", "description": "Omitido: etiqueta todos os trechos com geometria."},
                 }),
                 &[],
+            ),
+        ),
+        tool(
+            "symbols_set",
+            "Define o bloco do desenho que representa um papel no projeto (luminaria, tomada, interruptor, tue, quadro, disjuntor, dr, dps). Sem `block`, volta à biblioteca vetorial interna. O nome do bloco precisa existir no desenho (use `plugins`/`blocks` para conferir).",
+            object_schema(
+                json!({
+                    "role": {"type": "string", "enum": ["luminaria", "tomada", "interruptor", "tue", "quadro", "disjuntor", "dr", "dps"]},
+                    "block": {"type": ["string", "null"]},
+                }),
+                &["role"],
             ),
         ),
         tool(
@@ -326,6 +338,7 @@ pub fn call(host: &mut dyn HostApi, name: &str, arguments: &str) -> Result<Strin
         "point_clear" => point_clear(host, &args),
         "conduit_upsert" => conduit_upsert(host, &args),
         "conduit_tag" => conduit_tag(host, &args),
+        "symbols_set" => symbols_set(host, &args),
         "calculate" => calculate(host),
         "verify" => verify(host),
         "report_export" => report_export(host, &args),
@@ -1238,6 +1251,13 @@ fn apply_conduit_args(
     if let Some(level) = text_arg(args, "level")? {
         run.level = level;
     }
+    if let Some(material) = text_arg(args, "material")? {
+        run.material = if material.is_empty() {
+            "PVC".to_string()
+        } else {
+            material
+        };
+    }
     if let Some(notes) = text_arg(args, "notes")? {
         run.notes = notes;
     }
@@ -1257,6 +1277,44 @@ fn apply_conduit_args(
     }
     project.touch();
     Ok((id, created))
+}
+
+const SYMBOL_ROLES: [&str; 8] = [
+    "luminaria",
+    "tomada",
+    "interruptor",
+    "tue",
+    "quadro",
+    "disjuntor",
+    "dr",
+    "dps",
+];
+
+fn symbols_set(host: &mut dyn HostApi, args: &Map<String, Value>) -> Result<Value, String> {
+    let mut project = load_project(host)?;
+    let role = required_text(args, "role")?.to_ascii_lowercase();
+    if !SYMBOL_ROLES.contains(&role.as_str()) {
+        return Err(format!(
+            "papel de símbolo desconhecido '{role}' (use {})",
+            SYMBOL_ROLES.join(", ")
+        ));
+    }
+    match text_arg(args, "block")? {
+        Some(name) if !name.is_empty() => {
+            project.symbols.insert(role.clone(), name);
+        }
+        _ => {
+            project.symbols.remove(&role);
+        }
+    }
+    project.touch();
+    save_project(host, &project, "Definir símbolo do projeto")?;
+    Ok(json!({
+        "role": role,
+        "block": project.symbols.get(&role),
+        "symbols": project.symbols,
+        "summary": summary(&project),
+    }))
 }
 
 fn conduit_tag(host: &mut dyn HostApi, args: &Map<String, Value>) -> Result<Value, String> {
@@ -1289,10 +1347,14 @@ fn conduit_tag(host: &mut dyn HostApi, args: &Map<String, Value>) -> Result<Valu
         );
     }
     let found = host.entities_batch(&handles)?;
-    let mut anchors: HashMap<u64, [f64; 3]> = HashMap::new();
+    let mut located: HashMap<u64, ([f64; 3], [f64; 3])> = HashMap::new();
     for (handle, entity) in handles.iter().zip(found.iter()) {
         if let Some(point) = entity.as_ref().and_then(drafting::midpoint_of) {
-            anchors.insert(handle.value(), point);
+            let direction = entity
+                .as_ref()
+                .and_then(drafting::direction_of)
+                .unwrap_or([1.0, 0.0, 0.0]);
+            located.insert(handle.value(), (point, direction));
         }
     }
     let mut entities = Vec::new();
@@ -1305,10 +1367,12 @@ fn conduit_tag(host: &mut dyn HostApi, args: &Map<String, Value>) -> Result<Valu
         let anchor = run
             .handles
             .iter()
-            .find_map(|handle| anchors.get(handle).copied());
+            .find_map(|handle| located.get(handle).copied());
         match anchor {
-            Some(anchor) => {
-                entities.extend(drafting::conduit_tag_entities(&project, run, anchor));
+            Some((point, direction)) => {
+                entities.extend(drafting::conduit_tag_entities(
+                    &project, run, point, direction,
+                ));
                 tagged += 1;
             }
             None => skipped.push(run.id.clone()),
@@ -2892,6 +2956,15 @@ mod tests {
             texts.iter().any(|text| text.contains("C1 · 1F+N+PE+1R")),
             "{texts:?}"
         );
+        // Indicação simbólica: um traço por condutor (4) + especificação.
+        let ticks = host
+            .entities
+            .values()
+            .filter(|entity| entity.common().layer == drafting::CONDUIT_LAYER)
+            .filter(|entity| matches!(entity, document::EntityType::Line(_)))
+            .count();
+        assert_eq!(ticks, 4, "traços de condutor no trecho");
+        assert!(texts.iter().any(|text| text.contains("PVC Ø")), "{texts:?}");
     }
 
     #[test]
@@ -3020,6 +3093,51 @@ mod tests {
         assert_eq!(forced["live_points_cleared"], 1);
         assert!(host.records.is_empty());
         assert!(host.stored_project().points.is_empty());
+    }
+
+    #[test]
+    fn symbols_set_switches_between_block_and_builtin_library() {
+        let mut host = FakeHost::new(Vec::new());
+        comfort_project(&mut host);
+
+        let set = call_json(
+            &mut host,
+            "symbols_set",
+            json!({"role":"luminaria","block":"LUM_LED"}),
+        )
+        .unwrap();
+        assert_eq!(set["block"], "LUM_LED");
+        assert_eq!(host.stored_project().symbols["luminaria"], "LUM_LED");
+
+        // O unifilar passa a referenciar o bloco declarado.
+        call_json(
+            &mut host,
+            "diagram_draw",
+            json!({"board_id":"QD1","mode":"unifilar","origin":[0,0,0]}),
+        )
+        .unwrap();
+        assert!(host.entities.values().any(|entity| matches!(
+            entity,
+            document::EntityType::Insert(insert) if insert.block_name == "LUM_LED"
+        )));
+
+        // Sem bloco, volta à biblioteca vetorial interna (círculo em cruz).
+        call_json(&mut host, "symbols_set", json!({"role":"luminaria"})).unwrap();
+        assert!(host.stored_project().symbols.is_empty());
+        call_json(
+            &mut host,
+            "diagram_draw",
+            json!({"board_id":"QD1","mode":"unifilar","origin":[0,0,0]}),
+        )
+        .unwrap();
+        assert!(host
+            .entities
+            .values()
+            .filter(|entity| entity.common().layer == drafting::UNIFILAR_LAYER)
+            .any(|entity| matches!(entity, document::EntityType::Circle(_))));
+
+        let error = call_json(&mut host, "symbols_set", json!({"role":"tomada_x"})).unwrap_err();
+        assert!(error.contains("papel"), "{error}");
     }
 
     #[test]

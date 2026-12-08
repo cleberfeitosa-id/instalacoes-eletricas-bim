@@ -9,7 +9,7 @@ circuito e dados de carga numa XDATA da própria entidade.
 > revisão por profissional habilitado nem constituem aprovação normativa.
 > As verificações apontam pendências; não emitem parecer de conformidade.
 
-## O que o plugin faz (v0.6.0)
+## O que o plugin faz (v0.7.0)
 
 | Área | Recurso |
 |---|---|
@@ -19,8 +19,9 @@ circuito e dados de carga numa XDATA da própria entidade.
 | Quadros + DPS | hierarquia, fases, disjuntor geral e DPS declarado (tipo, In kA, Up kV, polos) |
 | Condutores | composição por função (fases, neutro, PE, retornos, viajantes) e reserva de orçamento |
 | Pontos | vínculo por seleção/handle, potência, fp, ambiente, área molhada; **símbolos agrupados** (uma tomada explodida em linha+círculo+hatch conta como um ponto) e registro do bloco/tipo de origem |
-| Eletrodutos | trechos compartilhados entre circuitos, contados uma vez, com **geometria associada** (linhas/polilinhas): comprimento medido do desenho e indicação de condutores (circuito, fases, neutro, PE, retornos, viajantes e seção) desenhada sobre o traçado |
-| Automação | 17 ferramentas (`project_get`, `board_upsert`, `circuit_upsert`, `point_assign`, `calculate`, `verify`, `report_export`, `tag_points`, `diagram_draw`, `conduit_upsert`, `conduit_tag`, `import_layers`, `export_json`…) para IA, MCP e CI |
+| Eletrodutos | trechos compartilhados, contados uma vez, com **geometria associada**: comprimento medido do desenho e **indicação de condutores simbólica** — um traço por condutor sobre o traçado, etiqueta por circuito (fases/neutro/PE/retornos/viajantes/seção) e especificação do eletroduto (material, Ø mm, polegada comercial e nível) |
+| Símbolos | registro por projeto (papel → bloco do desenho) para luminária, tomada, interruptor, TUE, quadro, disjuntor, DR e DPS; sem bloco, o diagrama usa a biblioteca vetorial interna |
+| Automação | 18 ferramentas (`project_get`, `board_upsert`, `circuit_upsert`, `point_assign`, `calculate`, `verify`, `report_export`, `tag_points`, `diagram_draw`, `conduit_upsert`, `conduit_tag`, `symbols_set`, `import_layers`, `export_json`…) para IA, MCP e CI |
 | Cálculo | corrente, seção mínima por tipo, capacidade corrigida, disjuntor, queda de tensão, status por circuito |
 | Quadros | balanceamento automático de fases por demanda, desequilíbrio por quadro |
 | Verificações | 20+ regras com severidade, elemento afetado, ação e referência; navegação do achado até a entidade |
@@ -110,7 +111,10 @@ Abra o painel pelo ribbon **Elétrica → Painel** ou pelo comando `ELEC_PANEL`.
 | `ELEC_MULTIFILAR` | insere o multifilar do quadro (um traço por condutor) |
 | `ELEC_EXPORT` | exporta resumo, pontos, quantitativos e memorial |
 | `ELEC_ADD_CONDUIT` | cria um trecho a partir das linhas/polilinhas selecionadas, medindo o comprimento e lendo o nível da camada (`EL-Condutos (Baixa)` → Baixa) |
-| `ELEC_TAG_CONDUITS` | desenha a indicação de condutores nos trechos com geometria |
+| `ELEC_TAG_CONDUITS` | desenha a indicação de condutores (traços + especificação) nos trechos com geometria |
+| `ELEC_SAVE_CONDUIT` | grava o trecho editado no painel (origem, destino, nível, material, circuitos) |
+| `ELEC_DELETE_CONDUIT` | exclui o trecho selecionado no painel |
+| `ELEC_SET_SYMBOL` | define o bloco selecionado como símbolo do papel escolhido no painel |
 
 ## Regras de verificação
 
@@ -192,7 +196,7 @@ etiquetas são desenhos derivados do modelo — a fonte continua sendo o modelo.
 ## Persistência
 
 - **Projeto**: XRecord `PROJECT` sob o dicionário `FEITOSA_ELEC`, JSON em
-  chunks de 127 bytes, schema **v5**. Migra automaticamente v1–v4
+  chunks de 127 bytes, schema **v6**. Migra automaticamente v1–v5
   (projetos antigos entram sem trechos, DPS, DR estruturado e comutação; as
   verificações apontam o que falta). `export_json`/`import_json` permitem
   versionar o modelo fora do DWG; a importação valida quadros, circuitos e
@@ -262,11 +266,12 @@ caminho recomendado para automação sem GUI.
 
 - `cargo test` no núcleo: **11 testes** (Tabelas 35/36/37, fatores, seção
   mínima, limite de queda customizável, fórmulas mono/trifásica).
-- `cargo test` no plugin: **63 testes** (modelo, migração v1/v2/v3, DPS, DR,
+- `cargo test` no plugin: **64 testes** (modelo, migração v1/v2/v3, DPS, DR,
   comutação, trechos compartilhados, balanceamento de fases, regras,
   quantitativos, relatórios, etiquetas/unifilar/multifilar, ferramentas com um
   host em memória, unicidade de IDs do painel).
 - `cargo clippy --all-targets`: sem avisos.
+- Painel: o circuito selecionado na lista é o alvo de Salvar (sem passo "carregar"); seções novas de **Eletrodutos** e **Símbolos do projeto**.
 - Projeto real **JN24 (PB)**: conduítes lidos de `EL-Condutos (Teto)` (linhas, 4,00 m) e `EL-Condutos (Baixa)` (splines, 5,45 m); símbolos explodidos de `EL-Interruptor`/`EL-Tomadas` agrupados em um ponto cada; indicação de condutores (5 textos) e etiquetas (2) gravadas; cálculo OK; exclusão de circuito após transformar o grupo em bloco limpou o vínculo órfão; DWG salvo e reaberto com modelo, cálculo e camadas intactos.
 - Runtime no host 2026.49 por `--serve` (perfil isolado, sem janela), v0.5.0:
   documento novo → quadro com DPS → 2 circuitos (three-way e DR) → trecho

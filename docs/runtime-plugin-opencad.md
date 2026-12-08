@@ -176,6 +176,27 @@ projeto real `JN24_BLO_PB_ELE_IL&TO.dwg` (**cópia** de trabalho; o original em
 - **Persistência.** Projeto, 2 trechos, 2 pontos, cálculo atual e as camadas
   `ELEC-ETIQUETAS` (2) e `ELEC-ELETRODUTOS` (5) sobreviveram ao salvar/reabrir.
 
+## v0.7.0 — símbolos do projeto, indicação simbólica e painel
+
+**Status:** validado no host 2026.49 por `--serve` no projeto real JN24 (cópia).
+64 testes, `fmt` e Clippy limpos. DWG salvo com 5,32 MB e reaberto.
+
+- **Símbolos.** `symbols_set` registra papel → bloco do desenho
+  (`luminaria` ← `logo-UFCA-pb` neste teste) e o unifilar passa a inserir a
+  referência de bloco; sem registro, usa a biblioteca vetorial interna
+  (luminária, tomada, interruptor, TUE, quadro, disjuntor, DR, DPS). O
+  registro persiste no XRecord e reapareceu no `project_get` após reabrir.
+- **Indicação de condutores simbólica.** `conduit_tag` desenhou 16 entidades
+  em `ELEC-ELETRODUTOS` para dois trechos: um traço por condutor (4 em C1,
+  3 em C2), etiqueta por circuito e cabeçalho com material, Ø sugerido pela
+  ocupação, polegada comercial e nível (`PVC Ø20 mm (1/2")`, `Aço …`).
+- **Painel.** Salvar circuito grava no circuito selecionado (sem etapa de
+  carregar); seções de Eletrodutos (origem/destino/nível/comprimento/material/
+  circuitos) e Símbolos do projeto (papel + definir do bloco selecionado).
+- **Contrato do host.** `block_define` (automação) continua sendo o caminho
+  para converter geometria em bloco; a API de plugin não expõe criação de
+  blocos, por isso o símbolo é uma referência a um bloco já existente.
+
 ### Pendências declaradas desta rodada
 
 - O painel ainda não tem editor de trechos (origem/destino/circuitos); hoje o

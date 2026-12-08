@@ -473,6 +473,7 @@ mod tests {
             circuits: vec!["C1".to_string(), "C2".to_string()],
             handles: Vec::new(),
             level: String::new(),
+            material: "PVC".to_string(),
             diameter_mm: None,
             notes: String::new(),
         });
