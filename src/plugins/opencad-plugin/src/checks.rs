@@ -771,12 +771,14 @@ fn conduit_rules(project: &ElectricalProject, out: &mut Vec<Finding>) {
                 "critério do projeto — topologia de eletrodutos",
             ));
         }
-        if run.from.trim().is_empty() || run.to.trim().is_empty() {
+        // Origem/destino são opcionais: o trecho é identificado pela camada e
+        // pela geometria. Só o preenchimento parcial (um dos dois) é sinalizado.
+        if run.from.trim().is_empty() != run.to.trim().is_empty() {
             out.push(Finding::new(
                 "CON-002",
-                Severity::Warning,
-                format!("Trecho {} sem origem ou destino declarado.", run.id),
-                "Nomeie as caixas/quadros de origem e destino do trecho.",
+                Severity::Info,
+                format!("Trecho {} tem origem ou destino parcial.", run.id),
+                "Complete os dois nomes ou deixe ambos vazios (marcação por camada).",
                 "critério do projeto — topologia de eletrodutos",
             ));
         }

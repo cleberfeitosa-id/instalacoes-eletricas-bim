@@ -75,6 +75,7 @@ pub fn definitions() -> Vec<PluginTool> {
                     "ambient_temperature_c": {"type": "number"},
                     "utility": {"type": "string"},
                     "standard": {"type": "string"},
+                    "conduit_layers": {"type": "array", "items": {"type": "string"}},
                 }),
                 &[],
             ),
@@ -220,7 +221,24 @@ pub fn definitions() -> Vec<PluginTool> {
                     "diameter_mm": {"type": ["number", "null"], "exclusiveMinimum": 0},
                     "notes": {"type": "string"},
                 }),
-                &["from", "to"],
+                &[],
+            ),
+        ),
+        tool(
+            "conduit_mark",
+            "Marca como eletroduto as linhas/polilinhas informadas (ou todas das camadas configuradas do projeto). Não pede origem/destino: o nível vem da camada, o comprimento da geometria e o circuito do `circuit_id` (opcional). Cria um trecho por entidade, reaproveitando os já marcados.",
+            object_schema(
+                json!({
+                    "handles": {
+                        "type": "array",
+                        "items": {"type": ["integer", "string"]},
+                        "description": "Traçados a marcar. Omitido: varre as camadas de eletroduto do projeto.",
+                    },
+                    "circuit_id": {"type": "string", "description": "Circuito que passa nos trechos (opcional)."},
+                    "material": {"type": "string"},
+                    "reset": {"type": "boolean", "description": "Reinicia a marcação: remove os trechos com geometria antes."},
+                }),
+                &[],
             ),
         ),
         tool(
@@ -337,6 +355,7 @@ pub fn call(host: &mut dyn HostApi, name: &str, arguments: &str) -> Result<Strin
         "point_assign" => point_assign(host, &args),
         "point_clear" => point_clear(host, &args),
         "conduit_upsert" => conduit_upsert(host, &args),
+        "conduit_mark" => conduit_mark(host, &args),
         "conduit_tag" => conduit_tag(host, &args),
         "symbols_set" => symbols_set(host, &args),
         "calculate" => calculate(host),
@@ -654,6 +673,25 @@ fn apply_project_args(
     }
     if let Some(standard) = text_arg(args, "standard")? {
         project.standard = standard;
+    }
+    if let Some(layers) = args.get("conduit_layers") {
+        let Value::Array(items) = layers else {
+            return Err("'conduit_layers' deve ser uma lista de padrões de camada".to_string());
+        };
+        let mut patterns = Vec::new();
+        for item in items {
+            let Value::String(text) = item else {
+                return Err("cada item de 'conduit_layers' deve ser texto".to_string());
+            };
+            let text = text.trim();
+            if !text.is_empty() && !patterns.contains(&text.to_string()) {
+                patterns.push(text.to_string());
+            }
+        }
+        if patterns.is_empty() {
+            return Err("'conduit_layers' não pode ficar vazio".to_string());
+        }
+        project.conduit_layers = patterns;
     }
     validate_project_inputs(
         &project.project_name,
@@ -1261,12 +1299,8 @@ fn apply_conduit_args(
     if let Some(notes) = text_arg(args, "notes")? {
         run.notes = notes;
     }
-    if run.from.trim().is_empty() || run.to.trim().is_empty() {
-        return Err("informe a origem ('from') e o destino ('to') do trecho".to_string());
-    }
-    if run.from.trim() == run.to.trim() {
-        return Err("origem e destino do trecho não podem ser iguais".to_string());
-    }
+    // Origem/destino são opcionais: em projetos grandes o trecho é
+    // identificado pela camada e pela geometria, não por nomes de caixa.
     if !run.length_m.is_finite() || run.length_m <= 0.0 {
         return Err("o comprimento do trecho deve ser positivo".to_string());
     }
@@ -1313,6 +1347,109 @@ fn symbols_set(host: &mut dyn HostApi, args: &Map<String, Value>) -> Result<Valu
         "role": role,
         "block": project.symbols.get(&role),
         "symbols": project.symbols,
+        "summary": summary(&project),
+    }))
+}
+
+/// Marca eletrodutos pela camada/geometria, sem exigir origem e destino.
+fn conduit_mark(host: &mut dyn HostApi, args: &Map<String, Value>) -> Result<Value, String> {
+    let mut project = load_project(host)?;
+    let reset = bool_arg(args, "reset")?.unwrap_or(false);
+    let circuit = text_arg(args, "circuit_id")?.filter(|id| !id.is_empty());
+    if let Some(id) = &circuit {
+        if project.find_circuit(id).is_none() {
+            return Err(format!("o circuito {id} não existe"));
+        }
+    }
+    let material = text_arg(args, "material")?
+        .filter(|text| !text.is_empty())
+        .unwrap_or_else(|| "PVC".to_string());
+    let mut handles = handles_arg(args, "handles")?.unwrap_or_default();
+    let mut scanned = 0usize;
+    if handles.is_empty() {
+        for pattern in project.conduit_layers.clone() {
+            let query = json!({"layer": pattern, "limit": 10000}).to_string();
+            if let Ok(page) = host.query_entities(&query) {
+                for entity in page.entities {
+                    let handle = entity.common().handle;
+                    if !handle.is_null() && !handles.contains(&handle) {
+                        handles.push(handle);
+                    }
+                    scanned += 1;
+                }
+            }
+        }
+    }
+    if handles.is_empty() {
+        return Err(
+            "selecione as linhas/polilinhas do eletroduto ou configure 'conduit_layers' no projeto"
+                .to_string(),
+        );
+    }
+    if reset {
+        project.conduits.retain(|run| run.handles.is_empty());
+    }
+    let found = host.entities_batch(&handles)?;
+    let mut created = 0usize;
+    let mut updated = 0usize;
+    let mut skipped = Vec::new();
+    for (handle, entity) in handles.iter().zip(found.iter()) {
+        let Some(entity) = entity else {
+            skipped.push(format!("{:X}", handle.value()));
+            continue;
+        };
+        let Some(length) = drafting::entity_length(entity) else {
+            skipped.push(format!("{:X}", handle.value()));
+            continue;
+        };
+        let layer = entity.common().layer.clone();
+        let level = drafting::conduit_level_from_layer(&layer);
+        if let Some(run) = project
+            .conduits
+            .iter_mut()
+            .find(|run| run.handles == vec![handle.value()])
+        {
+            run.length_m = length;
+            run.level = level;
+            run.material = material.clone();
+            if let Some(id) = &circuit {
+                if !run.circuits.contains(id) {
+                    run.circuits.push(id.clone());
+                }
+            }
+            updated += 1;
+            continue;
+        }
+        let id = project.next_conduit_id();
+        let mut run = ConduitRun::new(&id, "", "", length);
+        run.handles = vec![handle.value()];
+        run.level = level;
+        run.material = material.clone();
+        run.notes = format!("Marcado da camada {layer}");
+        if let Some(id) = &circuit {
+            run.circuits.push(id.clone());
+        }
+        project.conduits.push(run);
+        created += 1;
+    }
+    if created + updated == 0 {
+        return Err(
+            "nenhuma entidade selecionada é um traçado medível (linha, polilinha ou spline)"
+                .to_string(),
+        );
+    }
+    project.touch();
+    save_project(host, &project, "Marcar eletrodutos")?;
+    let total: f64 = project.conduits.iter().map(|run| run.length_m).sum();
+    Ok(json!({
+        "created": created,
+        "updated": updated,
+        "skipped": skipped,
+        "scanned": scanned,
+        "runs": project.conduits.len(),
+        "total_length_m": round2(total),
+        "circuit": circuit,
+        "layers": project.conduit_layers,
         "summary": summary(&project),
     }))
 }
@@ -2564,11 +2701,6 @@ mod tests {
             .unwrap_err();
         assert!(error.contains("C9"), "{error}");
 
-        let error =
-            apply_conduit_args(&mut project, &args(r#"{"from":"A","to":"A","length_m":3}"#))
-                .unwrap_err();
-        assert!(error.contains("iguais"), "{error}");
-
         let quantities = crate::quantities::compute(&project);
         // Dois circuitos, um trecho: o eletroduto entra uma única vez.
         assert!(!quantities.conduit_is_floor);
@@ -2965,6 +3097,63 @@ mod tests {
             .count();
         assert_eq!(ticks, 4, "traços de condutor no trecho");
         assert!(texts.iter().any(|text| text.contains("PVC Ø")), "{texts:?}");
+    }
+
+    #[test]
+    fn conduit_mark_creates_runs_from_layers_without_endpoints() {
+        let mut host = FakeHost::new(vec![
+            line_entity(0xA0, (0.0, 0.0), (3.0, 0.0), "EL-Condutos (Baixa)"),
+            line_entity(0xA1, (3.0, 0.0), (5.0, 0.0), "EL-Condutos (Baixa)"),
+            line_entity(0xA2, (0.0, 5.0), (4.0, 5.0), "EL-Condutos (Teto)"),
+        ]);
+        comfort_project(&mut host);
+        // Sem varredura ampla no host de teste: configura a camada exata.
+        call_json(
+            &mut host,
+            "project_set",
+            json!({"conduit_layers":["EL-Condutos (Baixa)"]}),
+        )
+        .unwrap();
+
+        let marked = call_json(&mut host, "conduit_mark", json!({})).unwrap();
+        assert_eq!(marked["created"], 2);
+        assert_eq!(marked["runs"], 2);
+        assert_eq!(marked["scanned"], 2);
+        let project = host.stored_project();
+        assert!(project
+            .conduits
+            .iter()
+            .all(|run| run.from.is_empty() && run.to.is_empty()));
+        assert!(project
+            .conduits
+            .iter()
+            .all(|run| run.level == "Baixa" && run.handles.len() == 1));
+        let total: f64 = project.conduits.iter().map(|run| run.length_m).sum();
+        assert!((total - 5.0).abs() < 0.001);
+
+        // Repetir nos mesmos handles atualiza, não duplica; com circuito, atribui.
+        let again = call_json(
+            &mut host,
+            "conduit_mark",
+            json!({"handles":[0xA0],"circuit_id":"C1"}),
+        )
+        .unwrap();
+        assert_eq!(again["created"], 0);
+        assert_eq!(again["updated"], 1);
+        assert_eq!(again["runs"], 2);
+        let project = host.stored_project();
+        let assigned = project
+            .conduits
+            .iter()
+            .find(|run| run.handles == vec![0xA0])
+            .unwrap();
+        assert_eq!(assigned.circuits, vec!["C1".to_string()]);
+
+        // A indicação funciona para trecho sem circuito (só o cabeçalho) e para
+        // trecho com circuito (traços + etiqueta).
+        let tag = call_json(&mut host, "conduit_tag", json!({})).unwrap();
+        assert_eq!(tag["tagged"], 2);
+        assert!(!tag["skipped"].as_array().unwrap().contains(&json!("T1")));
     }
 
     #[test]

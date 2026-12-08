@@ -791,6 +791,26 @@ fn conduit_diameter(project: &ElectricalProject, run: &crate::electrical_model::
         .unwrap_or(20.0)
 }
 
+/// Nível de instalação a partir do nome da camada (EL-Condutos (Baixa) → Baixa).
+pub fn conduit_level_from_layer(layer: &str) -> String {
+    let upper = layer.to_ascii_uppercase();
+    let table = [
+        ("BAIXA", "Baixa"),
+        ("MEDIA", "Média"),
+        ("MÉDIA", "Média"),
+        ("ALTA", "Alta"),
+        ("TETO", "Teto"),
+        ("PISO", "Piso"),
+        ("PAREDE", "Parede"),
+        ("DIRETA", "Direta"),
+    ];
+    table
+        .iter()
+        .find(|(needle, _)| upper.contains(needle))
+        .map(|(_, label)| (*label).to_string())
+        .unwrap_or_default()
+}
+
 /// Equivalência comercial aproximada do diâmetro (mm → polegadas).
 pub fn trade_size_label(diameter_mm: f64) -> &'static str {
     if diameter_mm <= 20.0 {

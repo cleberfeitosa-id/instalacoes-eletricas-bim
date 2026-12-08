@@ -19,7 +19,7 @@ use electric_calculation::{
     InstallationMethod, Insulation, SystemType,
 };
 
-pub const SCHEMA_VERSION: u16 = 6;
+pub const SCHEMA_VERSION: u16 = 7;
 pub const APP_ID: &str = "FEITOSA_ELEC";
 pub const PROJECT_RECORD: &str = "PROJECT";
 pub const MAX_NAME: usize = 80;
@@ -68,6 +68,10 @@ pub struct ElectricalProject {
     /// dos percursos dos circuitos como quantitativo de eletroduto.
     #[serde(default)]
     pub conduits: Vec<ConduitRun>,
+    /// Camadas (aceitam `*` e `?`) que representam eletrodutos no desenho.
+    /// O comando de marcação varre essas camadas sem pedir origem/destino.
+    #[serde(default = "default_conduit_layers")]
+    pub conduit_layers: Vec<String>,
     /// Símbolos do projeto: papel (`luminaria`, `tomada`, `interruptor`,
     /// `tue`, `quadro`, `disjuntor`, `dr`, `dps`) → nome do bloco no desenho.
     /// Sem entrada, o diagrama usa a biblioteca vetorial interna do plugin.
@@ -75,6 +79,14 @@ pub struct ElectricalProject {
     pub symbols: std::collections::BTreeMap<String, String>,
     #[serde(default)]
     pub calcs: Vec<CircuitCalc>,
+}
+
+fn default_conduit_layers() -> Vec<String> {
+    vec![
+        "EL-Condutos*".to_string(),
+        "ELETRODUTO*".to_string(),
+        "ELETRODUTOS*".to_string(),
+    ]
 }
 
 fn default_conduit_material() -> String {
@@ -107,6 +119,7 @@ impl Default for ElectricalProject {
             circuits: Vec::new(),
             points: Vec::new(),
             conduits: Vec::new(),
+            conduit_layers: default_conduit_layers(),
             symbols: std::collections::BTreeMap::new(),
             calcs: Vec::new(),
         }
@@ -1451,7 +1464,7 @@ pub fn decode_project_record(chunks: &[Vec<u8>]) -> Result<ElectricalProject, Pr
         .unwrap_or(0);
     match schema {
         1 => migrate_v1(value),
-        2..=6 => {
+        2..=7 => {
             let mut project: ElectricalProject =
                 serde_json::from_value(value).map_err(|_| ProjectRecordError::InvalidJson)?;
             if let Some(voltage) = project.default_voltage_v {

@@ -197,6 +197,25 @@ projeto real `JN24_BLO_PB_ELE_IL&TO.dwg` (**cópia** de trabalho; o original em
   para converter geometria em bloco; a API de plugin não expõe criação de
   blocos, por isso o símbolo é uma referência a um bloco já existente.
 
+## v0.8.0 — eletroduto pela camada e biblioteca de símbolos
+
+Validado no host 2026.49 por `--serve` no JN24 (cópia).
+
+- **Sem origem/destino.** `conduit_mark` (e `ELEC_MARK_CONDUITS`) marca a
+  seleção ou varre `conduit_layers` (padrão `EL-Condutos*`, `ELETRODUTO*`,
+  `ELETRODUTOS*`): um trecho por entidade, comprimento medido, nível da camada
+  e circuito do circuito selecionado. No teste: 3 trechos (2 Teto, 1 Baixa),
+  6,37 m, nenhum campo de origem/destino preenchido; `CON-002` só reclama de
+  preenchimento parcial.
+- **Indicação.** 18 entidades em `ELEC-ELETRODUTOS` (3 cabeçalhos, traços de
+  condutor e etiquetas); os três trechos com C1 atribuído.
+- **Persistência.** DWG salvo (5,32 MB) e reaberto: 3 trechos e 18 entidades na
+  camada.
+- **Biblioteca.** `assets/simbolos-eletricos.dxf` com 10 blocos e atributos
+  CIRCUITO/POTENCIA/DESCRICAO, gerada por script; a API de plugin não cria
+  blocos, então a biblioteca entra pelo template/desenho e `symbols_set` mapeia
+  o papel para o bloco.
+
 ### Pendências declaradas desta rodada
 
 - O painel ainda não tem editor de trechos (origem/destino/circuitos); hoje o

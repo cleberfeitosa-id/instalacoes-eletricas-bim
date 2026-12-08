@@ -9,7 +9,7 @@ circuito e dados de carga numa XDATA da própria entidade.
 > revisão por profissional habilitado nem constituem aprovação normativa.
 > As verificações apontam pendências; não emitem parecer de conformidade.
 
-## O que o plugin faz (v0.7.0)
+## O que o plugin faz (v0.8.0)
 
 | Área | Recurso |
 |---|---|
@@ -19,9 +19,10 @@ circuito e dados de carga numa XDATA da própria entidade.
 | Quadros + DPS | hierarquia, fases, disjuntor geral e DPS declarado (tipo, In kA, Up kV, polos) |
 | Condutores | composição por função (fases, neutro, PE, retornos, viajantes) e reserva de orçamento |
 | Pontos | vínculo por seleção/handle, potência, fp, ambiente, área molhada; **símbolos agrupados** (uma tomada explodida em linha+círculo+hatch conta como um ponto) e registro do bloco/tipo de origem |
-| Eletrodutos | trechos compartilhados, contados uma vez, com **geometria associada**: comprimento medido do desenho e **indicação de condutores simbólica** — um traço por condutor sobre o traçado, etiqueta por circuito (fases/neutro/PE/retornos/viajantes/seção) e especificação do eletroduto (material, Ø mm, polegada comercial e nível) |
+| Eletrodutos | **marcação pela camada**, sem origem/destino: selecione o traçado (ou use as camadas configuradas) e o plugin mede, classifica o nível e atribui o circuito selecionado; a **indicação de condutores** desenha um traço por condutor, etiqueta por circuito e a especificação (material, Ø, polegada, nível) |
 | Símbolos | registro por projeto (papel → bloco do desenho) para luminária, tomada, interruptor, TUE, quadro, disjuntor, DR e DPS; sem bloco, o diagrama usa a biblioteca vetorial interna |
-| Automação | 18 ferramentas (`project_get`, `board_upsert`, `circuit_upsert`, `point_assign`, `calculate`, `verify`, `report_export`, `tag_points`, `diagram_draw`, `conduit_upsert`, `conduit_tag`, `symbols_set`, `import_layers`, `export_json`…) para IA, MCP e CI |
+| Símbolos | biblioteca de blocos pronta em `assets/simbolos-eletricos.dxf` (luminária, tomada, interruptores, TUE, quadro, disjuntor, DR, DPS, caixa) com atributos CIRCUITO/POTENCIA/DESCRICAO, além do registro papel → bloco do projeto |
+| Automação | 19 ferramentas (`project_get`, `board_upsert`, `circuit_upsert`, `point_assign`, `calculate`, `verify`, `report_export`, `tag_points`, `diagram_draw`, `conduit_upsert`, `conduit_tag`, `conduit_mark`, `symbols_set`, `import_layers`, `export_json`…) para IA, MCP e CI |
 | Cálculo | corrente, seção mínima por tipo, capacidade corrigida, disjuntor, queda de tensão, status por circuito |
 | Quadros | balanceamento automático de fases por demanda, desequilíbrio por quadro |
 | Verificações | 20+ regras com severidade, elemento afetado, ação e referência; navegação do achado até a entidade |
@@ -136,10 +137,9 @@ Abra o painel pelo ribbon **Elétrica → Painel** ou pelo comando `ELEC_PANEL`.
 | `ELEC_UNIFILAR` | insere o unifilar esquemático do quadro |
 | `ELEC_MULTIFILAR` | insere o multifilar do quadro (um traço por condutor) |
 | `ELEC_EXPORT` | exporta resumo, pontos, quantitativos e memorial |
-| `ELEC_ADD_CONDUIT` | cria um trecho a partir das linhas/polilinhas selecionadas, medindo o comprimento e lendo o nível da camada (`EL-Condutos (Baixa)` → Baixa) |
+| `ELEC_MARK_CONDUITS` | marca como eletroduto a seleção (ou as camadas configuradas), medindo, classificando o nível e atribuindo o circuito selecionado |
 | `ELEC_TAG_CONDUITS` | desenha a indicação de condutores (traços + especificação) nos trechos com geometria |
-| `ELEC_SAVE_CONDUIT` | grava o trecho editado no painel (origem, destino, nível, material, circuitos) |
-| `ELEC_DELETE_CONDUIT` | exclui o trecho selecionado no painel |
+| `ELEC_CLEAR_CONDUITS` | remove a marcação de eletroduto da seleção |
 | `ELEC_SET_SYMBOL` | define o bloco selecionado como símbolo do papel escolhido no painel |
 
 ## Regras de verificação
@@ -222,7 +222,7 @@ etiquetas são desenhos derivados do modelo — a fonte continua sendo o modelo.
 ## Persistência
 
 - **Projeto**: XRecord `PROJECT` sob o dicionário `FEITOSA_ELEC`, JSON em
-  chunks de 127 bytes, schema **v6**. Migra automaticamente v1–v5
+  chunks de 127 bytes, schema **v7**. Migra automaticamente v1–v6
   (projetos antigos entram sem trechos, DPS, DR estruturado e comutação; as
   verificações apontam o que falta). `export_json`/`import_json` permitem
   versionar o modelo fora do DWG; a importação valida quadros, circuitos e
@@ -263,6 +263,25 @@ Exemplo headless (`OpenCADStudio --serve`, uma requisição JSON por linha):
 `plugins` mostra o `input_schema` de cada ferramenta; o host recusa argumentos
 fora do schema antes de chamar o plugin.
 
+## Biblioteca de símbolos
+
+`assets/simbolos-eletricos.dxf` (gerado por `scripts/make_symbol_library.py`)
+traz blocos típicos em milímetros, nas camadas `EL-Luminarias`, `EL-Tomadas`,
+`EL-Interruptor`, `EL-Equipamentos`, `EL-Quadros`, `EL-Protecoes` e
+`EL-Caixas`:
+
+`LUMINARIA_LED`, `TOMADA_2PT`, `INTERRUPTOR_SIMPLES`, `INTERRUPTOR_3WAY`,
+`TUE_EQUIPAMENTO`, `QUADRO_DISTRIBUICAO`, `DISJUNTOR`, `DR_2P`, `DPS_T2`,
+`CAIXA_PASSAGEM`.
+
+Cada bloco tem atributos `CIRCUITO`, `POTENCIA` e `DESCRICAO` para
+preenchimento no editor. Como o host não expõe criação de blocos para plugins,
+a biblioteca é usada no desenho (abrir o DXF, copiar os símbolos para o
+template e rodar `BLOCK`, ou inserir o DXF como base). Depois, selecione um
+bloco e use **Símbolos do projeto → Definir do bloco selecionado**; o unifilar
+passa a inserir aquele bloco. Sem definição, o diagrama usa a biblioteca
+vetorial interna.
+
 ## Símbolos dos pontos
 
 O ponto elétrico pode ser um **bloco** ou um **símbolo agrupado**. Em desenhos
@@ -292,7 +311,7 @@ caminho recomendado para automação sem GUI.
 
 - `cargo test` no núcleo: **11 testes** (Tabelas 35/36/37, fatores, seção
   mínima, limite de queda customizável, fórmulas mono/trifásica).
-- `cargo test` no plugin: **64 testes** (modelo, migração v1/v2/v3, DPS, DR,
+- `cargo test` no plugin: **65 testes** (modelo, migração v1/v2/v3, DPS, DR,
   comutação, trechos compartilhados, balanceamento de fases, regras,
   quantitativos, relatórios, etiquetas/unifilar/multifilar, ferramentas com um
   host em memória, unicidade de IDs do painel).
