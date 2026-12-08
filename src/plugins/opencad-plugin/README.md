@@ -37,6 +37,24 @@ circuito e dados de carga numa XDATA da própria entidade.
 
 ## Instalação
 
+### Pelo Plugin Manager (releases do GitHub)
+
+No OpenCAD Studio: **Plugin Manager → Adicionar repositório** →
+`cleberfeitosa-id/instalacoes-eletricas-bim`, depois escolha a release (por
+exemplo `v0.7.0`) e **Instalar**. Se a lista aparecer vazia, atualize a entrada
+do repositório: o Manager lê as *releases*, não o código do `main`.
+
+Cada release precisa publicar exatamente dois assets:
+
+- `plugin.toml`
+- `libelectric_opencad_plugin-macos-aarch64.dylib`
+
+(`macos-aarch64` para Apple Silicon; `macos-x86_64`, `linux-x86_64`,
+`windows-x86_64` para as outras plataformas, com a extensão correspondente.)
+Sem esse par o host responde "0 versões instaláveis".
+
+### Manual (desenvolvimento)
+
 ```sh
 cd src/plugins/opencad-plugin
 cargo build --release
@@ -49,6 +67,14 @@ cp plugin.toml target/release/libelectric_opencad_plugin.dylib "$DEST/"
 Reinicie o OpenCAD Studio. Na primeira carga de um plugin de terceiros o host
 pede aprovação (registro em `plugins/plugin.lock.json`); aprove no
 **Plugin Manager**. Nenhum consentimento é gravado por este repositório.
+
+### Empacotar uma release
+
+```sh
+./scripts/package-release.sh 0.7.1
+gh release create v0.7.1 dist/plugin.toml \
+  dist/libelectric_opencad_plugin-macos-aarch64.dylib --title "v0.7.1"
+```
 
 ## Fluxo de trabalho
 

@@ -11,3 +11,6 @@ target/
 
 # Planos de trabalho locais
 .planning/
+
+# pacotes de release do plugin
+src/plugins/opencad-plugin/dist/
