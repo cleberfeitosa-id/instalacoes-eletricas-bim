@@ -1,5 +1,7 @@
 # Elétrica — Projeto e Cálculo (OpenCAD Studio)
 
+> English overview of the project: [README.md](../../../README.md).
+
 Plugin nativo (`cdylib`) para lançar, dimensionar e documentar instalações
 elétricas prediais dentro do OpenCAD Studio 2026.49. O desenho é a fonte de
 verdade: o projeto fica num XRecord do DWG e cada ponto guarda seu UUID,
