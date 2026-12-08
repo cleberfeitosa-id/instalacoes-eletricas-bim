@@ -30,6 +30,11 @@ pub fn anchor_of(entity: &EntityType) -> Option<[f64; 3]> {
             text.insertion_point.y,
             text.insertion_point.z,
         ]),
+        EntityType::MText(text) => Some([
+            text.insertion_point.x,
+            text.insertion_point.y,
+            text.insertion_point.z,
+        ]),
         EntityType::Line(line) => Some([line.start.x, line.start.y, line.start.z]),
         EntityType::Insert(insert) => Some([
             insert.insert_point.x,
@@ -339,6 +344,221 @@ pub fn handles_of(entities: &[EntityType]) -> Vec<Handle> {
         .collect()
 }
 
+/// Camada das indicações de condutores nos trechos de eletroduto.
+pub const CONDUIT_LAYER: &str = "ELEC-ELETRODUTOS";
+
+fn distance(a: [f64; 3], b: [f64; 3]) -> f64 {
+    let dx = b[0] - a[0];
+    let dy = b[1] - a[1];
+    let dz = b[2] - a[2];
+    (dx * dx + dy * dy + dz * dz).sqrt()
+}
+
+fn lw_segment_length(from: (f64, f64), to: (f64, f64), bulge: f64) -> f64 {
+    let dx = to.0 - from.0;
+    let dy = to.1 - from.1;
+    let chord = (dx * dx + dy * dy).sqrt();
+    if chord <= f64::EPSILON {
+        return 0.0;
+    }
+    if bulge.abs() < 1e-9 {
+        return chord;
+    }
+    let theta = 4.0 * bulge.atan().abs();
+    if theta < 1e-9 {
+        return chord;
+    }
+    let radius = chord / (2.0 * (theta / 2.0).sin());
+    radius * theta
+}
+
+/// Comprimento geométrico de uma entidade de traçado.
+///
+/// Cobre linha, polilinha leve (com arcos por bulge) e polilinha 3D. Tipos sem
+/// comprimento simples (spline, arco, bloco) devolvem `None`: nesse caso o
+/// trecho usa o comprimento declarado.
+pub fn entity_length(entity: &EntityType) -> Option<f64> {
+    match entity {
+        EntityType::Line(line) => Some(distance(
+            [line.start.x, line.start.y, line.start.z],
+            [line.end.x, line.end.y, line.end.z],
+        )),
+        EntityType::LwPolyline(polyline) => {
+            let points: Vec<(f64, f64)> = polyline
+                .vertices
+                .iter()
+                .map(|vertex| (vertex.location.x, vertex.location.y))
+                .collect();
+            let mut total = 0.0;
+            if points.len() >= 2 {
+                for index in 0..points.len() - 1 {
+                    total += lw_segment_length(
+                        points[index],
+                        points[index + 1],
+                        polyline.vertices[index].bulge,
+                    );
+                }
+                if polyline.is_closed {
+                    let last = points.len() - 1;
+                    total +=
+                        lw_segment_length(points[last], points[0], polyline.vertices[last].bulge);
+                }
+            }
+            Some(total.max(0.0))
+        }
+        EntityType::Polyline(polyline) => {
+            let points: Vec<[f64; 3]> = polyline
+                .vertices
+                .iter()
+                .map(|vertex| [vertex.location.x, vertex.location.y, vertex.location.z])
+                .collect();
+            let mut total = 0.0;
+            for pair in points.windows(2) {
+                total += distance(pair[0], pair[1]);
+            }
+            Some(total)
+        }
+        EntityType::Spline(spline) => {
+            // Fit points interpolam a curva; sem eles, o polígono de controle
+            // superestima o comprimento — ainda é uma medida declarada melhor
+            // que zero.
+            let source = if spline.fit_points.is_empty() {
+                &spline.control_points
+            } else {
+                &spline.fit_points
+            };
+            if source.len() < 2 {
+                return None;
+            }
+            let points: Vec<[f64; 3]> = source
+                .iter()
+                .map(|point| [point.x, point.y, point.z])
+                .collect();
+            let mut total = 0.0;
+            for pair in points.windows(2) {
+                total += distance(pair[0], pair[1]);
+            }
+            if (spline.flags.closed || spline.flags.periodic) && points.len() > 2 {
+                total += distance(points[points.len() - 1], points[0]);
+            }
+            Some(total)
+        }
+        _ => None,
+    }
+}
+
+/// Ponto de ancoragem no meio do traçado, para etiquetas de condutores.
+pub fn midpoint_of(entity: &EntityType) -> Option<[f64; 3]> {
+    match entity {
+        EntityType::Line(line) => Some([
+            (line.start.x + line.end.x) / 2.0,
+            (line.start.y + line.end.y) / 2.0,
+            (line.start.z + line.end.z) / 2.0,
+        ]),
+        EntityType::LwPolyline(polyline) => {
+            let middle = polyline.vertices.get(polyline.vertices.len() / 2)?;
+            Some([middle.location.x, middle.location.y, polyline.elevation])
+        }
+        EntityType::Polyline(polyline) => {
+            let middle = polyline.vertices.get(polyline.vertices.len() / 2)?;
+            Some([middle.location.x, middle.location.y, middle.location.z])
+        }
+        EntityType::Spline(spline) => {
+            let source = if spline.fit_points.is_empty() {
+                &spline.control_points
+            } else {
+                &spline.fit_points
+            };
+            let middle = source.get(source.len() / 2)?;
+            Some([middle.x, middle.y, middle.z])
+        }
+        other => anchor_of(other),
+    }
+}
+
+/// Camada de etiquetas de condutores por função (como no desenho de
+/// referência: EL-Fios (Fase 1), (Neutro), (Terra), (Retorno)).
+pub fn conductor_layer(function: &str) -> Option<&'static str> {
+    match function {
+        "F" => Some("EL-Fios (Fase 1)"),
+        "N" => Some("EL-Fios (Neutro)"),
+        "PE" => Some("EL-Fios (Terra)"),
+        "R" => Some("EL-Fios (Retorno)"),
+        _ => None,
+    }
+}
+
+fn conductor_functions(wiring: &crate::electrical_model::Wiring) -> String {
+    let mut parts = vec![format!("{}F", wiring.phases)];
+    if wiring.neutral {
+        parts.push("N".to_string());
+    }
+    if wiring.pe {
+        parts.push("PE".to_string());
+    }
+    if wiring.returns > 0 {
+        parts.push(format!("{}R", wiring.returns));
+    }
+    if wiring.travellers > 0 {
+        parts.push(format!("{}V", wiring.travellers));
+    }
+    parts.join("+")
+}
+
+/// Indicação de condutores de um circuito para o trecho.
+pub fn conductor_label(project: &ElectricalProject, circuit_id: &str) -> Option<String> {
+    let circuit = project.find_circuit(circuit_id)?;
+    let functions = conductor_functions(&circuit.effective_wiring());
+    let section = project
+        .calc_for(circuit_id)
+        .map(|calc| calc.section_mm2)
+        .unwrap_or(0.0);
+    let section_text = if section > 0.0 {
+        format!("{:.1} mm²", section).replace('.', ",")
+    } else {
+        "seção a calcular".to_string()
+    };
+    Some(format!("{} · {} · {}", circuit.id, functions, section_text))
+}
+
+/// Textos de indicação de condutores de um trecho, empilhados a partir de `at`.
+pub fn conduit_tag_entities(
+    project: &ElectricalProject,
+    run: &crate::electrical_model::ConduitRun,
+    at: [f64; 3],
+) -> Vec<EntityType> {
+    let mut entities = Vec::new();
+    let route = if run.from.is_empty() && run.to.is_empty() {
+        String::new()
+    } else {
+        format!(" {}→{}", run.from, run.to)
+    };
+    let level = if run.level.is_empty() {
+        String::new()
+    } else {
+        format!(" · {}", run.level)
+    };
+    entities.push(text_entity(
+        at,
+        format!("{} · {:.1} m{}{}", run.id, run.length_m, route, level).replace('.', ","),
+        2.2,
+        CONDUIT_LAYER,
+    ));
+    let mut row = 1.0;
+    for circuit_id in &run.circuits {
+        if let Some(label) = conductor_label(project, circuit_id) {
+            entities.push(text_entity(
+                [at[0], at[1] - 2.6 * row, at[2]],
+                label,
+                2.0,
+                CONDUIT_LAYER,
+            ));
+            row += 1.0;
+        }
+    }
+    entities
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -375,6 +595,7 @@ mod tests {
         project.points.push(ElectricalPoint {
             uuid: "uuid-1".to_string(),
             entity_handle: 42,
+            handles: Vec::new(),
             entity_type: "Circle".to_string(),
             kind: PointKind::Luminaria,
             circuit_id: "C1".to_string(),

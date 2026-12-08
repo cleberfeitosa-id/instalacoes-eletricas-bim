@@ -803,6 +803,18 @@ fn conduit_rules(project: &ElectricalProject, out: &mut Vec<Finding>) {
                 ));
             }
         }
+        if run.handles.is_empty() {
+            out.push(Finding::new(
+                "CON-008",
+                Severity::Info,
+                format!(
+                    "Trecho {} sem geometria associada (nenhuma linha/polilinha).",
+                    run.id
+                ),
+                "Selecione o traçado no desenho e associe ao trecho para etiquetar os condutores sobre ele.",
+                "critério do projeto — topologia de eletrodutos",
+            ));
+        }
         if project.conduits[..index]
             .iter()
             .any(|other| other.id == run.id)
@@ -957,6 +969,7 @@ mod tests {
         project.points.push(ElectricalPoint {
             uuid: "550e8400-e29b-41d4-a716-446655440000".to_string(),
             entity_handle: 42,
+            handles: Vec::new(),
             entity_type: "Circle".to_string(),
             kind: PointKind::Luminaria,
             circuit_id: "C1".to_string(),
@@ -1074,6 +1087,7 @@ mod tests {
             project.points.push(ElectricalPoint {
                 uuid: format!("uuid-{index}"),
                 entity_handle: 100 + project.points.len() as u64,
+                handles: Vec::new(),
                 entity_type: "Circle".to_string(),
                 kind: PointKind::Tomada2Pt,
                 circuit_id: index.to_string(),

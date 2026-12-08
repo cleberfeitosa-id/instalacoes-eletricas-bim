@@ -489,6 +489,7 @@ mod tests {
         project.points.push(ElectricalPoint {
             uuid: "550e8400-e29b-41d4-a716-446655440000".to_string(),
             entity_handle: 42,
+            handles: Vec::new(),
             entity_type: "Circle".to_string(),
             kind: PointKind::Luminaria,
             circuit_id: "C1".to_string(),
@@ -573,6 +574,7 @@ mod tests {
             project.points.push(ElectricalPoint {
                 uuid: format!("uuid-{id}"),
                 entity_handle: 100 + project.points.len() as u64,
+                handles: Vec::new(),
                 entity_type: "Circle".to_string(),
                 kind: if kind == CircuitKind::Iluminacao {
                     PointKind::Luminaria

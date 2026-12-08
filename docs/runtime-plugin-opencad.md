@@ -146,6 +146,48 @@ Nenhuma escrita no perfil comum foi feita nesta rodada.
   entram na composição assumida.
 - `installed_power_w` devolvia `-0.0` no JSON.
 
+## v0.6.0 — geometria de eletrodutos, indicação de condutores e símbolos agrupados
+
+**Status:** validado no host 2026.49 por `--serve`, em perfil isolado, com o
+projeto real `JN24_BLO_PB_ELE_IL&TO.dwg` (**cópia** de trabalho; o original em
+`~/Downloads` não foi alterado). Saída salva em
+`.../dwg-inspect/JN24-teste-plugin-v2.dwg` (5,32 MB) e reaberta em outra sessão.
+
+### O que foi exercitado no desenho real
+
+- **Eletrodutos a partir da geometria.** `EL-Condutos (Teto)` tem linhas;
+  `EL-Condutos (Baixa)` tem splines. Dois trechos criados por `conduit_upsert`
+  com `handles`: T1 (Teto) mediu 4,00 m das linhas; T2 (Baixa) mediu 5,45 m
+  das splines (comprimento pelos *fit points*). `level` veio da camada.
+- **Indicação de condutores.** `conduit_tag` gravou 5 textos em
+  `ELEC-ELETRODUTOS` (cabeçalho do trecho + circuito/fases/neutro/PE/retornos/
+  viajantes/seção por circuito); nenhum trecho foi pulado depois de tratar
+  `Spline` e `MText`.
+- **Símbolos explodidos.** `EL-Interruptor` (linha+círculo+hatch) e
+  `EL-Tomadas` (MText) não são blocos: foram vinculados com `"group": true`,
+  um ponto por conjunto, XDATA em cada entidade e uma etiqueta por ponto
+  (2 em `ELEC-ETIQUETAS`).
+- **Cálculo e verificação.** C1 OK (10 A, 1,5 mm², 0,10%), C2 OK (10 A,
+  2,5 mm², 0,75%); 0 erros e 0 avisos.
+- **Bug do bloco reproduzido e fechado.** O grupo de tomadas foi convertido em
+  bloco por `block_define` (insert `1BB365`); o circuito C2 foi excluído **sem
+  força** — o vínculo órfão foi limpo (`orphan_points_removed: 1`) e a
+  exclusão concluiu.
+- **Persistência.** Projeto, 2 trechos, 2 pontos, cálculo atual e as camadas
+  `ELEC-ETIQUETAS` (2) e `ELEC-ELETRODUTOS` (5) sobreviveram ao salvar/reabrir.
+
+### Pendências declaradas desta rodada
+
+- O painel ainda não tem editor de trechos (origem/destino/circuitos); hoje o
+  caminho completo é por ferramentas (IA/CI/automação) e o comando
+  `ELEC_ADD_CONDUIT` cria o trecho a partir da seleção com origem/destino
+  provisórios.
+- A indicação de condutores é um bloco de texto por trecho na camada
+  `ELEC-ELETRODUTOS`; separar por `EL-Fios (Fase 1/Neutro/Terra/Retorno)` como
+  no desenho de referência exige desenhar as linhas de fio, não só etiquetar.
+- Símbolos de unifilar por bloco (estética) ainda não configuráveis; o diagrama
+  continua esquemático.
+
 ### Pendências desta rodada
 
 - `import_layers` foi exercitado no host com `kind` explícito (o `--serve` não

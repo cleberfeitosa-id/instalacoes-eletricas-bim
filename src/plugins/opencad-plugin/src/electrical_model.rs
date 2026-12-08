@@ -19,7 +19,7 @@ use electric_calculation::{
     InstallationMethod, Insulation, SystemType,
 };
 
-pub const SCHEMA_VERSION: u16 = 4;
+pub const SCHEMA_VERSION: u16 = 5;
 pub const APP_ID: &str = "FEITOSA_ELEC";
 pub const PROJECT_RECORD: &str = "PROJECT";
 pub const MAX_NAME: usize = 80;
@@ -130,7 +130,7 @@ impl ElectricalProject {
     pub fn point_by_handle(&self, handle: u64) -> Option<&ElectricalPoint> {
         self.points
             .iter()
-            .find(|point| point.entity_handle == handle)
+            .find(|point| point.entity_handle == handle || point.handles.contains(&handle))
     }
 
     pub fn effective_voltage(&self, circuit: &Circuit) -> Option<f64> {
@@ -686,6 +686,15 @@ pub struct ConduitRun {
     pub length_m: f64,
     #[serde(default)]
     pub circuits: Vec<String>,
+    /// Handles das entidades do desenho que representam o trecho (linhas,
+    /// polilinhas). O comprimento pode vir da geometria; o vínculo permite
+    /// etiquetar a indicação de condutores sobre o traço real.
+    #[serde(default)]
+    pub handles: Vec<u64>,
+    /// Nível de instalação do trecho (Baixa, Média, Alta, Teto, Piso...),
+    /// normalmente derivado da camada do desenho.
+    #[serde(default)]
+    pub level: String,
     /// Diâmetro nominal declarado (mm); quando ausente, o quantitativo
     /// sugere um diâmetro pela taxa de ocupação adotada.
     #[serde(default)]
@@ -702,6 +711,8 @@ impl ConduitRun {
             to: to.to_string(),
             length_m,
             circuits: Vec::new(),
+            handles: Vec::new(),
+            level: String::new(),
             diameter_mm: None,
             notes: String::new(),
         }
@@ -1045,6 +1056,11 @@ pub struct ElectricalPoint {
     pub uuid: String,
     /// Handle da entidade no desenho; usado para localizar/realçar.
     pub entity_handle: u64,
+    /// Todos os handles do símbolo. Um símbolo pode ser um bloco único ou um
+    /// conjunto de geometrias (linha + círculo + hatch), comum em desenhos
+    /// explodidos; o quantitativo continua contando um ponto.
+    #[serde(default)]
+    pub handles: Vec<u64>,
     #[serde(default)]
     pub entity_type: String,
     #[serde(default)]
@@ -1420,23 +1436,17 @@ pub fn decode_project_record(chunks: &[Vec<u8>]) -> Result<ElectricalProject, Pr
         .unwrap_or(0);
     match schema {
         1 => migrate_v1(value),
-        2 | 3 => {
+        2..=5 => {
             let mut project: ElectricalProject =
                 serde_json::from_value(value).map_err(|_| ProjectRecordError::InvalidJson)?;
-            project.schema_version = SCHEMA_VERSION;
-            Ok(project)
-        }
-        4 => {
-            let project: ElectricalProject =
-                serde_json::from_value(value).map_err(|_| ProjectRecordError::InvalidJson)?;
-            if project.schema_version != SCHEMA_VERSION {
-                return Err(ProjectRecordError::UnsupportedSchemaVersion);
-            }
             if let Some(voltage) = project.default_voltage_v {
                 if !voltage.is_finite() || voltage <= 0.0 {
                     return Err(ProjectRecordError::InvalidJson);
                 }
             }
+            // v5 acrescenta geometria/nível nos trechos; v4 já é o modelo com
+            // DPS/DR/comutação. Campos ausentes entram pelos defaults do serde.
+            project.schema_version = SCHEMA_VERSION;
             Ok(project)
         }
         _ => Err(ProjectRecordError::UnsupportedSchemaVersion),
@@ -1534,6 +1544,7 @@ fn migrate_v1(value: serde_json::Value) -> Result<ElectricalProject, ProjectReco
         project.points.push(ElectricalPoint {
             uuid: point.entity_uuid,
             entity_handle: 0,
+            handles: Vec::new(),
             entity_type: String::new(),
             kind,
             circuit_id: point.circuit_id,
@@ -1627,6 +1638,7 @@ mod tests {
         project.points.push(ElectricalPoint {
             uuid: "550e8400-e29b-41d4-a716-446655440000".to_string(),
             entity_handle: 42,
+            handles: Vec::new(),
             entity_type: "Circle".to_string(),
             kind: PointKind::Luminaria,
             circuit_id: "C1".to_string(),
@@ -1782,6 +1794,7 @@ mod tests {
             project.points.push(ElectricalPoint {
                 uuid: format!("uuid-{id}"),
                 entity_handle: 100 + project.points.len() as u64,
+                handles: Vec::new(),
                 entity_type: "Circle".to_string(),
                 kind: PointKind::Tomada2Pt,
                 circuit_id: id.to_string(),

@@ -388,6 +388,7 @@ mod tests {
         project.points.push(ElectricalPoint {
             uuid: "uuid-1".to_string(),
             entity_handle: 42,
+            handles: Vec::new(),
             entity_type: "Circle".to_string(),
             kind: PointKind::Luminaria,
             circuit_id: "C1".to_string(),
@@ -470,6 +471,8 @@ mod tests {
             to: "CAIXA-1".to_string(),
             length_m: 15.0,
             circuits: vec!["C1".to_string(), "C2".to_string()],
+            handles: Vec::new(),
+            level: String::new(),
             diameter_mm: None,
             notes: String::new(),
         });

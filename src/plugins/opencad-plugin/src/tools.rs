@@ -9,6 +9,9 @@
 //! faz na GUI podem ser compostas sem interface gráfica (documento novo →
 //! quadro → circuitos → pontos → cálculo → verificação → diagrama → relatório).
 
+use std::collections::HashMap;
+
+use document::EntityType;
 use ocs_plugin_api::host::{Handle, HostApi, PluginTool};
 use serde_json::{json, Map, Value};
 
@@ -155,8 +158,14 @@ pub fn definitions() -> Vec<PluginTool> {
         ),
         tool(
             "circuit_delete",
-            "Exclui um circuito sem pontos vinculados (o cálculo do circuito também é removido).",
-            object_schema(json!({"id": {"type": "string"}}), &["id"]),
+            "Exclui um circuito. Vínculos órfãos (entidade apagada, por exemplo depois de virar bloco) são limpos automaticamente; com pontos vivos, exige `force` para remover os vínculos antes.",
+            object_schema(
+                json!({
+                    "id": {"type": "string"},
+                    "force": {"type": "boolean", "description": "Remove os vínculos vivos do circuito antes de excluí-lo."},
+                }),
+                &["id"],
+            ),
         ),
         tool(
             "point_assign",
@@ -171,6 +180,8 @@ pub fn definitions() -> Vec<PluginTool> {
                     "wet_area": {"type": "boolean"},
                     "handles": handle_list,
                     "selection": {"type": "boolean"},
+                    "require_block": {"type": "boolean", "description": "Recusa entidades que não sejam referências de bloco."},
+                    "group": {"type": "boolean", "description": "Une todas as entidades da chamada num único ponto (símbolo explodido em linha+círculo+hatch)."},
                 }),
                 &["circuit_id"],
             ),
@@ -191,7 +202,7 @@ pub fn definitions() -> Vec<PluginTool> {
         ),
         tool(
             "conduit_upsert",
-            "Cria ou atualiza um trecho de eletroduto compartilhado entre circuitos. O quantitativo conta cada trecho uma vez; sem diâmetro declarado, sugere pela ocupação.",
+            "Cria ou atualiza um trecho de eletroduto compartilhado entre circuitos. Aceita `handles` de linhas/polilinhas do desenho: o comprimento é medido da geometria quando `length_m` não é informado, e o trecho fica pronto para receber a indicação de condutores. Sem diâmetro declarado, sugere pela ocupação.",
             object_schema(
                 json!({
                     "id": {"type": "string"},
@@ -199,10 +210,26 @@ pub fn definitions() -> Vec<PluginTool> {
                     "to": {"type": "string"},
                     "length_m": {"type": "number", "exclusiveMinimum": 0},
                     "circuits": {"type": "array", "items": {"type": "string"}},
+                    "handles": {
+                        "type": "array",
+                        "items": {"type": ["integer", "string"]},
+                        "description": "Linhas/polilinhas que representam o traçado do trecho.",
+                    },
+                    "level": {"type": "string", "description": "Nível de instalação: Baixa, Média, Alta, Teto, Piso..."},
                     "diameter_mm": {"type": ["number", "null"], "exclusiveMinimum": 0},
                     "notes": {"type": "string"},
                 }),
-                &["from", "to", "length_m"],
+                &["from", "to"],
+            ),
+        ),
+        tool(
+            "conduit_tag",
+            "Desenha/atualiza a indicação de condutores de cada trecho (circuito, fases, neutro, PE, retornos, viajantes e seção) sobre o meio do traçado associado, na camada ELEC-ELETRODUTOS.",
+            object_schema(
+                json!({
+                    "conduit_id": {"type": "string", "description": "Omitido: etiqueta todos os trechos com geometria."},
+                }),
+                &[],
             ),
         ),
         tool(
@@ -298,6 +325,7 @@ pub fn call(host: &mut dyn HostApi, name: &str, arguments: &str) -> Result<Strin
         "point_assign" => point_assign(host, &args),
         "point_clear" => point_clear(host, &args),
         "conduit_upsert" => conduit_upsert(host, &args),
+        "conduit_tag" => conduit_tag(host, &args),
         "calculate" => calculate(host),
         "verify" => verify(host),
         "report_export" => report_export(host, &args),
@@ -998,29 +1026,143 @@ fn apply_circuit_args(
 fn circuit_delete(host: &mut dyn HostApi, args: &Map<String, Value>) -> Result<Value, String> {
     let mut project = load_project(host)?;
     let id = required_text(args, "id")?;
-    let points = project.points_of(&id).len();
-    if points > 0 {
-        return Err(format!(
-            "o circuito {id} tem {points} ponto(s) vinculado(s); limpe os vínculos antes de excluí-lo"
-        ));
-    }
     if project.find_circuit(&id).is_none() {
         return Err(format!("circuito {id} não encontrado"));
     }
+    let force = bool_arg(args, "force")?.unwrap_or(false);
+
+    // Pontos cuja entidade já não existe (por exemplo, depois de agrupar os
+    // traços num bloco) são vínculos órfãos: não bloqueiam a exclusão e são
+    // limpos junto com o circuito.
+    let linked: Vec<&ElectricalPoint> = project
+        .points
+        .iter()
+        .filter(|point| point.circuit_id == id)
+        .collect();
+    let mut handles: Vec<Handle> = Vec::new();
+    for point in &linked {
+        let list = if point.handles.is_empty() {
+            vec![point.entity_handle]
+        } else {
+            point.handles.clone()
+        };
+        for value in list {
+            let handle = Handle::new(value);
+            if !handle.is_null() && !handles.contains(&handle) {
+                handles.push(handle);
+            }
+        }
+    }
+    let alive: Vec<u64> = if handles.is_empty() {
+        Vec::new()
+    } else {
+        host.entities_batch(&handles)?
+            .iter()
+            .zip(handles.iter())
+            .filter_map(|(entity, handle)| entity.as_ref().map(|_| handle.value()))
+            .collect()
+    };
+    if !alive.is_empty() && !force {
+        let list = alive
+            .iter()
+            .map(|handle| format!("{handle:X}"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        return Err(format!(
+            "o circuito {id} tem {} ponto(s) com entidade viva ({list}); reatribua/limpe os vínculos ou chame novamente com \"force\":true",
+            alive.len()
+        ));
+    }
+
+    host.push_undo("Excluir circuito elétrico");
+    let mut cleared = 0usize;
+    for point in &linked {
+        let list = if point.handles.is_empty() {
+            vec![point.entity_handle]
+        } else {
+            point.handles.clone()
+        };
+        for value in list {
+            if value != 0 && force && alive.contains(&value) {
+                host.remove_record(Handle::new(value), APP_ID);
+                cleared += 1;
+            }
+        }
+    }
+    let total_linked = linked.len();
+    let live_points = linked
+        .iter()
+        .filter(|point| {
+            let list = if point.handles.is_empty() {
+                vec![point.entity_handle]
+            } else {
+                point.handles.clone()
+            };
+            list.iter()
+                .any(|value| *value != 0 && alive.contains(value))
+        })
+        .count();
+    project.points.retain(|point| point.circuit_id != id);
     project.circuits.retain(|circuit| circuit.id != id);
     project.calcs.retain(|calc| calc.circuit_id != id);
     project.touch();
     save_project(host, &project, "Excluir circuito elétrico")?;
-    Ok(json!({"circuit_id": id, "summary": summary(&project)}))
+    Ok(json!({
+        "circuit_id": id,
+        "points_removed": total_linked,
+        "live_points_cleared": live_points,
+        "orphan_points_removed": total_linked - live_points,
+        "live_links_cleared": cleared,
+        "summary": summary(&project),
+    }))
 }
 
 // ---------------------------------------------------------------------------
 // Trechos de eletroduto
 // ---------------------------------------------------------------------------
 
+/// Completa `length_m` a partir da geometria quando o autor informou handles.
+fn resolve_conduit_length(
+    host: &mut dyn HostApi,
+    args: &mut Map<String, Value>,
+) -> Result<(), String> {
+    let declared = number_arg(args, "length_m")?;
+    if declared.is_some_and(|value| value > 0.0) {
+        return Ok(());
+    }
+    let handles = handles_arg(args, "handles")?.unwrap_or_default();
+    if handles.is_empty() {
+        return Err("informe 'length_m' ou 'handles' do traçado do trecho".to_string());
+    }
+    let found = host.entities_batch(&handles)?;
+    let mut total = 0.0;
+    let mut measured = 0usize;
+    let mut unknown = Vec::new();
+    for (handle, entity) in handles.iter().zip(found.iter()) {
+        match entity.as_ref().and_then(drafting::entity_length) {
+            Some(length) => {
+                total += length;
+                measured += 1;
+            }
+            None => unknown.push(format!("{:X}", handle.value())),
+        }
+    }
+    if measured == 0 {
+        return Err(format!(
+            "nenhuma das {} entidade(s) tem comprimento medível (use linhas/polilinhas ou informe 'length_m'); sem medida: {}",
+            handles.len(),
+            unknown.join(", ")
+        ));
+    }
+    args.insert("length_m".to_string(), json!(total));
+    Ok(())
+}
+
 fn conduit_upsert(host: &mut dyn HostApi, args: &Map<String, Value>) -> Result<Value, String> {
     let mut project = load_project(host)?;
-    let (id, created) = apply_conduit_args(&mut project, args)?;
+    let mut args = args.clone();
+    resolve_conduit_length(host, &mut args)?;
+    let (id, created) = apply_conduit_args(&mut project, &args)?;
     save_project(host, &project, "Salvar trecho de eletroduto")?;
     Ok(json!({
         "conduit_id": id,
@@ -1090,6 +1232,12 @@ fn apply_conduit_args(
             run.diameter_mm = diameter;
         }
     }
+    if let Some(handles) = handles_arg(args, "handles")? {
+        run.handles = handles.into_iter().map(|handle| handle.value()).collect();
+    }
+    if let Some(level) = text_arg(args, "level")? {
+        run.level = level;
+    }
     if let Some(notes) = text_arg(args, "notes")? {
         run.notes = notes;
     }
@@ -1109,6 +1257,83 @@ fn apply_conduit_args(
     }
     project.touch();
     Ok((id, created))
+}
+
+fn conduit_tag(host: &mut dyn HostApi, args: &Map<String, Value>) -> Result<Value, String> {
+    let project = load_project(host)?;
+    if project.conduits.is_empty() {
+        return Err("nenhum trecho de eletroduto cadastrado".to_string());
+    }
+    let only = text_arg(args, "conduit_id")?.filter(|id| !id.is_empty());
+    if let Some(id) = &only {
+        if project.find_conduit(id).is_none() {
+            return Err(format!("trecho {id} não encontrado"));
+        }
+    }
+    let mut handles: Vec<Handle> = Vec::new();
+    for run in &project.conduits {
+        if only.as_deref().is_some_and(|id| id != run.id) {
+            continue;
+        }
+        for handle in &run.handles {
+            let handle = Handle::new(*handle);
+            if !handle.is_null() && !handles.contains(&handle) {
+                handles.push(handle);
+            }
+        }
+    }
+    if handles.is_empty() {
+        return Err(
+            "os trechos não têm geometria associada; informe 'handles' em conduit_upsert"
+                .to_string(),
+        );
+    }
+    let found = host.entities_batch(&handles)?;
+    let mut anchors: HashMap<u64, [f64; 3]> = HashMap::new();
+    for (handle, entity) in handles.iter().zip(found.iter()) {
+        if let Some(point) = entity.as_ref().and_then(drafting::midpoint_of) {
+            anchors.insert(handle.value(), point);
+        }
+    }
+    let mut entities = Vec::new();
+    let mut tagged = 0usize;
+    let mut skipped = Vec::new();
+    for run in &project.conduits {
+        if only.as_deref().is_some_and(|id| id != run.id) {
+            continue;
+        }
+        let anchor = run
+            .handles
+            .iter()
+            .find_map(|handle| anchors.get(handle).copied());
+        match anchor {
+            Some(anchor) => {
+                entities.extend(drafting::conduit_tag_entities(&project, run, anchor));
+                tagged += 1;
+            }
+            None => skipped.push(run.id.clone()),
+        }
+    }
+    if entities.is_empty() {
+        return Err("nenhum trecho tem geometria localizada no desenho".to_string());
+    }
+    ensure_layer(host, drafting::CONDUIT_LAYER);
+    let removed = crate::clear_layer_entities(host, drafting::CONDUIT_LAYER);
+    host.push_undo("Indicação de condutores nos eletrodutos");
+    let created = host.add_entities(entities);
+    if created.is_empty() {
+        return Err(
+            "o host não aceitou as indicações; verifique se a camada está desbloqueada".to_string(),
+        );
+    }
+    host.set_dirty();
+    Ok(json!({
+        "layer": drafting::CONDUIT_LAYER,
+        "tagged": tagged,
+        "skipped": skipped,
+        "created": created.len(),
+        "replaced": removed,
+    }))
 }
 
 // ---------------------------------------------------------------------------
@@ -1145,6 +1370,87 @@ fn point_assign(host: &mut dyn HostApi, args: &Map<String, Value>) -> Result<Val
         );
     }
 
+    // Tipo real de cada entidade: referência de bloco (nome do bloco) ou
+    // geometria. Fica gravado no ponto para relatório e para a política de
+    // símbolos do projeto.
+    let found = host.entities_batch(&handles)?;
+    let require_block = bool_arg(args, "require_block")?.unwrap_or(false);
+    let mut types: HashMap<u64, String> = HashMap::new();
+    let mut non_blocks: Vec<String> = Vec::new();
+    for (handle, entity) in handles.iter().zip(found.iter()) {
+        match entity {
+            Some(EntityType::Insert(insert)) => {
+                types.insert(handle.value(), insert.block_name.clone());
+            }
+            Some(other) => {
+                types.insert(handle.value(), entity_type_name(other).to_string());
+                non_blocks.push(format!("{:X}", handle.value()));
+            }
+            None => {
+                types.insert(handle.value(), "ausente".to_string());
+                non_blocks.push(format!("{:X}", handle.value()));
+            }
+        }
+    }
+    if require_block && !non_blocks.is_empty() {
+        return Err(format!(
+            "apenas referências de bloco são aceitas com 'require_block'; fora do padrão: {}",
+            non_blocks.join(", ")
+        ));
+    }
+
+    if bool_arg(args, "group")?.unwrap_or(false) {
+        let primary = handles[0];
+        let uuid = read_entity_uuid(host, primary).unwrap_or_else(uuid_like);
+        let all_handles: Vec<u64> = handles.iter().map(Handle::value).collect();
+        let point = ElectricalPoint {
+            uuid: uuid.clone(),
+            entity_handle: primary.value(),
+            handles: all_handles.clone(),
+            entity_type: types.get(&primary.value()).cloned().unwrap_or_default(),
+            kind,
+            circuit_id: circuit_id.clone(),
+            power_w: power,
+            power_factor,
+            description: description.clone(),
+            wet_area,
+        };
+        host.push_undo("Vincular símbolo elétrico");
+        let mut assigned = Vec::new();
+        let mut failed = Vec::new();
+        for handle in &handles {
+            if host.write_record(*handle, point_record(&point)) {
+                assigned.push(format!("{:X}", handle.value()));
+            } else {
+                failed.push(format!("{:X}", handle.value()));
+            }
+        }
+        if assigned.is_empty() {
+            return Err("nenhuma entidade recebeu o vínculo elétrico".to_string());
+        }
+        project.points.retain(|item| {
+            item.uuid != uuid
+                && item.entity_handle != primary.value()
+                && !item
+                    .handles
+                    .iter()
+                    .any(|handle| all_handles.contains(handle))
+        });
+        project.points.push(point);
+        project.touch();
+        crate::store_project_no_undo(host, &project)?;
+        return Ok(json!({
+            "circuit_id": circuit_id,
+            "kind": kind.code(),
+            "grouped": true,
+            "assigned": assigned,
+            "failed": failed,
+            "non_blocks": non_blocks,
+            "points": project.points_of(&circuit_id).len(),
+            "summary": summary(&project),
+        }));
+    }
+
     host.push_undo("Vincular pontos elétricos");
     let mut assigned = Vec::new();
     let mut failed = Vec::new();
@@ -1153,7 +1459,8 @@ fn point_assign(host: &mut dyn HostApi, args: &Map<String, Value>) -> Result<Val
         let point = ElectricalPoint {
             uuid: uuid.clone(),
             entity_handle: handle.value(),
-            entity_type: String::new(),
+            handles: Vec::new(),
+            entity_type: types.get(&handle.value()).cloned().unwrap_or_default(),
             kind,
             circuit_id: circuit_id.clone(),
             power_w: power,
@@ -1186,9 +1493,30 @@ fn point_assign(host: &mut dyn HostApi, args: &Map<String, Value>) -> Result<Val
         "kind": kind.code(),
         "assigned": assigned,
         "failed": failed,
+        "non_blocks": non_blocks,
         "points": project.points_of(&circuit_id).len(),
         "summary": summary(&project),
     }))
+}
+
+pub(crate) fn entity_type_name(entity: &EntityType) -> &'static str {
+    match entity {
+        EntityType::Point(_) => "Point",
+        EntityType::Line(_) => "Line",
+        EntityType::Circle(_) => "Circle",
+        EntityType::Arc(_) => "Arc",
+        EntityType::Ellipse(_) => "Ellipse",
+        EntityType::Polyline(_) | EntityType::Polyline2D(_) | EntityType::Polyline3D(_) => {
+            "Polyline"
+        }
+        EntityType::LwPolyline(_) => "Polyline",
+        EntityType::Text(_) => "Text",
+        EntityType::MText(_) => "MText",
+        EntityType::Spline(_) => "Spline",
+        EntityType::Hatch(_) => "Hatch",
+        EntityType::Insert(_) => "Insert",
+        _ => "Entity",
+    }
 }
 
 fn uuid_like() -> String {
@@ -1212,6 +1540,7 @@ fn point_clear(host: &mut dyn HostApi, args: &Map<String, Value>) -> Result<Valu
         let before = project.points.len();
         project.points.retain(|point| {
             point.entity_handle != handle.value()
+                && !point.handles.contains(&handle.value())
                 && uuid.as_ref().is_none_or(|value| &point.uuid != value)
         });
         if project.points.len() != before {
@@ -1268,24 +1597,29 @@ fn verify(host: &mut dyn HostApi) -> Result<Value, String> {
 
     // Vínculo XDATA ↔ modelo: só o host sabe se a entidade ainda existe.
     for point in &project.points {
-        if point.entity_handle == 0 {
+        let list = if point.handles.is_empty() {
+            vec![point.entity_handle]
+        } else {
+            point.handles.clone()
+        };
+        let present = list
+            .iter()
+            .filter(|value| **value != 0)
+            .any(|value| read_entity_uuid(host, Handle::new(*value)).is_some());
+        if present {
             continue;
         }
-        let handle = Handle::new(point.entity_handle);
-        if read_entity_uuid(host, handle).is_none() {
-            findings.push(Finding {
-                code: "PT-001",
-                severity: Severity::Warning,
-                circuit_id: Some(point.circuit_id.clone()),
-                entity_handle: Some(point.entity_handle),
-                message:
-                    "ponto do modelo sem XDATA na entidade (entidade apagada ou vínculo perdido)"
-                        .to_string(),
-                action: "Reatribua o ponto à entidade existente ou remova o ponto do modelo."
-                    .to_string(),
-                reference: "Consistência modelo ↔ desenho",
-            });
-        }
+        findings.push(Finding {
+            code: "PT-001",
+            severity: Severity::Warning,
+            circuit_id: Some(point.circuit_id.clone()),
+            entity_handle: Some(point.entity_handle),
+            message: "ponto do modelo sem XDATA na entidade (entidade apagada ou vínculo perdido)"
+                .to_string(),
+            action: "Reatribua o ponto à entidade existente ou remova o ponto do modelo."
+                .to_string(),
+            reference: "Consistência modelo ↔ desenho",
+        });
     }
 
     let errors = checks::count_by_severity(&findings, Severity::Error);
@@ -1358,24 +1692,42 @@ fn tag_points(host: &mut dyn HostApi) -> Result<Value, String> {
     if project.points.is_empty() {
         return Err("nenhum ponto vinculado para etiquetar".to_string());
     }
-    let handles: Vec<Handle> = project
-        .points
-        .iter()
-        .filter(|point| point.entity_handle != 0)
-        .map(|point| Handle::new(point.entity_handle))
-        .collect();
+    let mut handles: Vec<Handle> = Vec::new();
+    for point in &project.points {
+        let list = if point.handles.is_empty() {
+            vec![point.entity_handle]
+        } else {
+            point.handles.clone()
+        };
+        for value in list {
+            let handle = Handle::new(value);
+            if !handle.is_null() && !handles.contains(&handle) {
+                handles.push(handle);
+            }
+        }
+    }
     if handles.is_empty() {
         return Err("os pontos não têm handle de entidade (migração v1)".to_string());
     }
     let found = host.entities_batch(&handles)?;
-    let anchors: Vec<(u64, [f64; 3])> = handles
+    let mut located: HashMap<u64, [f64; 3]> = HashMap::new();
+    for (handle, entity) in handles.iter().zip(found.iter()) {
+        if let Some(anchor) = entity.as_ref().and_then(drafting::anchor_of) {
+            located.insert(handle.value(), anchor);
+        }
+    }
+    // Uma etiqueta por ponto: um símbolo agrupado tem várias entidades.
+    let anchors: Vec<(u64, [f64; 3])> = project
+        .points
         .iter()
-        .zip(found.iter())
-        .filter_map(|(handle, entity)| {
-            entity
-                .as_ref()
-                .and_then(drafting::anchor_of)
-                .map(|anchor| (handle.value(), anchor))
+        .filter_map(|point| {
+            let list = if point.handles.is_empty() {
+                vec![point.entity_handle]
+            } else {
+                point.handles.clone()
+            };
+            list.iter()
+                .find_map(|handle| located.get(handle).map(|anchor| (*handle, *anchor)))
         })
         .collect();
     if anchors.is_empty() {
@@ -1533,6 +1885,7 @@ fn import_layers(host: &mut dyn HostApi, args: &Map<String, Value>) -> Result<Va
         pending.push(ElectricalPoint {
             uuid,
             entity_handle: handle.value(),
+            handles: Vec::new(),
             entity_type: String::new(),
             kind,
             circuit_id: circuit_id.clone(),
@@ -2459,6 +2812,214 @@ mod tests {
             .collect();
         assert_eq!(switches.len(), 2);
         assert!(switches.iter().all(|point| point.power_w == 0.0));
+    }
+
+    fn line_entity(
+        handle: u64,
+        from: (f64, f64),
+        to: (f64, f64),
+        layer: &str,
+    ) -> document::EntityType {
+        let mut line = document::Line::new();
+        line.start = document::Vector3::new(from.0, from.1, 0.0);
+        line.end = document::Vector3::new(to.0, to.1, 0.0);
+        line.common.handle = Handle::new(handle);
+        line.common.layer = layer.to_string();
+        document::EntityType::Line(line)
+    }
+
+    fn block_entity(handle: u64, block: &str, x: f64, y: f64, layer: &str) -> document::EntityType {
+        let mut insert =
+            document::acadrust::entities::Insert::new(block, document::Vector3::new(x, y, 0.0));
+        insert.common.handle = Handle::new(handle);
+        insert.common.layer = layer.to_string();
+        document::EntityType::Insert(insert)
+    }
+
+    fn comfort_project(host: &mut FakeHost) {
+        call_json(host, "project_set", json!({"name":"Casa","voltage_v":220})).unwrap();
+        call_json(host, "board_upsert", json!({"id":"QD1","name":"Geral"})).unwrap();
+        call_json(
+            host,
+            "circuit_upsert",
+            json!({"id":"C1","name":"Iluminação","length_m":10}),
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn conduit_measures_geometry_and_tags_conductors() {
+        let mut host = FakeHost::new(vec![
+            line_entity(0x40, (0.0, 0.0), (3.0, 0.0), "EL-Condutos (Baixa)"),
+            line_entity(0x41, (3.0, 0.0), (3.0, 2.0), "EL-Condutos (Baixa)"),
+        ]);
+        comfort_project(&mut host);
+
+        let run = call_json(
+            &mut host,
+            "conduit_upsert",
+            json!({"from":"QD1","to":"CAIXA-1","handles":[0x40,0x41],
+                   "circuits":["C1"],"level":"Baixa"}),
+        )
+        .unwrap();
+        assert_eq!(run["conduit_id"], "T1");
+        let project = host.stored_project();
+        let stored = project.find_conduit("T1").unwrap();
+        assert_eq!(stored.handles, vec![0x40, 0x41]);
+        assert_eq!(stored.level, "Baixa");
+        assert!((stored.length_m - 5.0).abs() < 0.001, "{}", stored.length_m);
+
+        // Sem cálculo o rótulo informa a seção pendente; com cálculo, a seção.
+        let tag = call_json(&mut host, "conduit_tag", json!({})).unwrap();
+        assert_eq!(tag["layer"], drafting::CONDUIT_LAYER);
+        assert!(tag["created"].as_u64().unwrap() >= 2);
+        let texts: Vec<String> = host
+            .entities
+            .values()
+            .filter(|entity| entity.common().layer == drafting::CONDUIT_LAYER)
+            .filter_map(|entity| match entity {
+                document::EntityType::Text(text) => Some(text.value.clone()),
+                _ => None,
+            })
+            .collect();
+        assert!(
+            texts
+                .iter()
+                .any(|text| text.contains("T1") && text.contains("5,0 m")),
+            "{texts:?}"
+        );
+        assert!(
+            texts.iter().any(|text| text.contains("C1 · 1F+N+PE+1R")),
+            "{texts:?}"
+        );
+    }
+
+    #[test]
+    fn conduit_tag_without_geometry_is_a_clear_error() {
+        let mut host = FakeHost::new(Vec::new());
+        comfort_project(&mut host);
+        call_json(
+            &mut host,
+            "conduit_upsert",
+            json!({"from":"QD1","to":"CX","length_m":5,"circuits":["C1"]}),
+        )
+        .unwrap();
+        let error = call_json(&mut host, "conduit_tag", json!({})).unwrap_err();
+        assert!(error.contains("geometria"), "{error}");
+    }
+
+    #[test]
+    fn deleting_circuit_after_block_conversion_cleans_orphans() {
+        let mut host = FakeHost::new(vec![
+            circle(0x50, 0.0, 0.0, "EL-Tomadas"),
+            circle(0x51, 2.0, 0.0, "EL-Tomadas"),
+        ]);
+        comfort_project(&mut host);
+        call_json(
+            &mut host,
+            "point_assign",
+            json!({"circuit_id":"C1","kind":"tomada_2pt","handles":[0x50,0x51]}),
+        )
+        .unwrap();
+        // Agrupar num bloco apaga as entidades originais.
+        host.entities.remove(&0x50);
+        host.entities.remove(&0x51);
+
+        let deleted = call_json(&mut host, "circuit_delete", json!({"id":"C1"})).unwrap();
+        assert_eq!(deleted["points_removed"], 2);
+        assert_eq!(deleted["orphan_points_removed"], 2);
+        assert_eq!(deleted["live_points_cleared"], 0);
+        let project = host.stored_project();
+        assert!(project.circuits.is_empty());
+        assert!(project.points.is_empty());
+    }
+
+    #[test]
+    fn deleting_circuit_with_live_points_requires_force() {
+        let mut host = FakeHost::new(vec![circle(0x60, 0.0, 0.0, "EL-Tomadas")]);
+        comfort_project(&mut host);
+        call_json(
+            &mut host,
+            "point_assign",
+            json!({"circuit_id":"C1","kind":"tomada_2pt","handles":["0x60"]}),
+        )
+        .unwrap();
+
+        let error = call_json(&mut host, "circuit_delete", json!({"id":"C1"})).unwrap_err();
+        assert!(error.contains("force"), "{error}");
+
+        let forced =
+            call_json(&mut host, "circuit_delete", json!({"id":"C1","force":true})).unwrap();
+        assert_eq!(forced["live_links_cleared"], 1);
+        assert!(host.records.is_empty(), "XDATA do ponto deve sair junto");
+        assert!(host.stored_project().points.is_empty());
+    }
+
+    #[test]
+    fn point_assign_records_block_name_and_can_require_blocks() {
+        let mut host = FakeHost::new(vec![
+            block_entity(0x70, "TOMADA_2P_T", 0.0, 0.0, "EL-Tomadas"),
+            line_entity(0x71, (1.0, 0.0), (2.0, 0.0), "EL-Tomadas"),
+        ]);
+        comfort_project(&mut host);
+
+        let assigned = call_json(
+            &mut host,
+            "point_assign",
+            json!({"circuit_id":"C1","kind":"tomada_2pt","handles":[0x70]}),
+        )
+        .unwrap();
+        assert_eq!(assigned["assigned"][0], "70");
+        let project = host.stored_project();
+        assert_eq!(project.points[0].entity_type, "TOMADA_2P_T");
+
+        let error = call_json(
+            &mut host,
+            "point_assign",
+            json!({"circuit_id":"C1","kind":"tomada_2pt","handles":[0x71],
+                   "require_block":true}),
+        )
+        .unwrap_err();
+        assert!(error.contains("71"), "{error}");
+        assert_eq!(host.stored_project().points.len(), 1);
+    }
+
+    #[test]
+    fn grouped_symbol_is_one_point_with_all_handles() {
+        let mut host = FakeHost::new(vec![
+            line_entity(0x90, (0.0, 0.0), (1.0, 0.0), "EL-Interruptor"),
+            circle(0x91, 1.0, 0.0, "EL-Interruptor"),
+            line_entity(0x92, (1.5, 0.0), (2.0, 0.0), "EL-Interruptor"),
+        ]);
+        comfort_project(&mut host);
+
+        let assigned = call_json(
+            &mut host,
+            "point_assign",
+            json!({"circuit_id":"C1","kind":"interruptor","handles":[0x90,0x91,0x92],
+                   "group":true}),
+        )
+        .unwrap();
+        assert_eq!(assigned["grouped"], true);
+        assert_eq!(assigned["points"], 1);
+        let project = host.stored_project();
+        assert_eq!(project.points.len(), 1);
+        assert_eq!(project.points[0].handles, vec![0x90, 0x91, 0x92]);
+        assert_eq!(host.records.len(), 3, "XDATA em cada entidade do símbolo");
+
+        // A etiqueta ancora no primeiro handle e repete o vínculo.
+        let tagged = call_json(&mut host, "tag_points", json!({})).unwrap();
+        assert_eq!(tagged["created"], 1);
+
+        // Com as três entidades vivas, a exclusão exige força.
+        let error = call_json(&mut host, "circuit_delete", json!({"id":"C1"})).unwrap_err();
+        assert!(error.contains("force"), "{error}");
+        let forced =
+            call_json(&mut host, "circuit_delete", json!({"id":"C1","force":true})).unwrap();
+        assert_eq!(forced["live_links_cleared"], 3);
+        assert_eq!(forced["live_points_cleared"], 1);
+        assert!(host.records.is_empty());
+        assert!(host.stored_project().points.is_empty());
     }
 
     #[test]

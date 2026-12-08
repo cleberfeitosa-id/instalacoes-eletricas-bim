@@ -9,7 +9,7 @@ circuito e dados de carga numa XDATA da própria entidade.
 > revisão por profissional habilitado nem constituem aprovação normativa.
 > As verificações apontam pendências; não emitem parecer de conformidade.
 
-## O que o plugin faz (v0.5.0)
+## O que o plugin faz (v0.6.0)
 
 | Área | Recurso |
 |---|---|
@@ -18,9 +18,9 @@ circuito e dados de carga numa XDATA da própria entidade.
 | Circuitos | tipo, quadro, fase (R/S/T/auto), comprimento, método (A1–D), isolação, agrupamento, DR declarado (sensibilidade/polos/corrente), disjuntor manual, tensão própria, comutação simples/three-way/four-way |
 | Quadros + DPS | hierarquia, fases, disjuntor geral e DPS declarado (tipo, In kA, Up kV, polos) |
 | Condutores | composição por função (fases, neutro, PE, retornos, viajantes) e reserva de orçamento |
-| Pontos | vínculo por seleção no desenho ou handle, potência, fp, ambiente, área molhada |
-| Eletrodutos | trechos compartilhados entre circuitos, contados uma vez no quantitativo, com diâmetro declarado ou sugerido pela ocupação (40%) |
-| Automação | 16 ferramentas (`project_get`, `board_upsert`, `circuit_upsert`, `point_assign`, `calculate`, `verify`, `report_export`, `tag_points`, `diagram_draw`, `conduit_upsert`, `import_layers`, `import_json`, `export_json`, …) para IA, MCP e CI |
+| Pontos | vínculo por seleção/handle, potência, fp, ambiente, área molhada; **símbolos agrupados** (uma tomada explodida em linha+círculo+hatch conta como um ponto) e registro do bloco/tipo de origem |
+| Eletrodutos | trechos compartilhados entre circuitos, contados uma vez, com **geometria associada** (linhas/polilinhas): comprimento medido do desenho e indicação de condutores (circuito, fases, neutro, PE, retornos, viajantes e seção) desenhada sobre o traçado |
+| Automação | 17 ferramentas (`project_get`, `board_upsert`, `circuit_upsert`, `point_assign`, `calculate`, `verify`, `report_export`, `tag_points`, `diagram_draw`, `conduit_upsert`, `conduit_tag`, `import_layers`, `export_json`…) para IA, MCP e CI |
 | Cálculo | corrente, seção mínima por tipo, capacidade corrigida, disjuntor, queda de tensão, status por circuito |
 | Quadros | balanceamento automático de fases por demanda, desequilíbrio por quadro |
 | Verificações | 20+ regras com severidade, elemento afetado, ação e referência; navegação do achado até a entidade |
@@ -109,6 +109,8 @@ Abra o painel pelo ribbon **Elétrica → Painel** ou pelo comando `ELEC_PANEL`.
 | `ELEC_UNIFILAR` | insere o unifilar esquemático do quadro |
 | `ELEC_MULTIFILAR` | insere o multifilar do quadro (um traço por condutor) |
 | `ELEC_EXPORT` | exporta resumo, pontos, quantitativos e memorial |
+| `ELEC_ADD_CONDUIT` | cria um trecho a partir das linhas/polilinhas selecionadas, medindo o comprimento e lendo o nível da camada (`EL-Condutos (Baixa)` → Baixa) |
+| `ELEC_TAG_CONDUITS` | desenha a indicação de condutores nos trechos com geometria |
 
 ## Regras de verificação
 
@@ -163,6 +165,7 @@ dependem apenas do modelo; o vínculo XDATA↔entidade é conferido no host.
 | `CON-005` | erro | identificador de trecho duplicado |
 | `CON-006` | erro | ocupação do eletroduto acima do limite adotado (40%) |
 | `CON-007` | aviso | diâmetro declarado menor que o exigido pela ocupação |
+| `CON-008` | info | trecho sem geometria associada no desenho |
 | `XDT-001/002` | aviso | XDATA da entidade diverge do projeto / entidade ausente |
 
 Limites declarados: seção mínima por tipo (iluminação/comando 1,5 mm²,
@@ -189,7 +192,7 @@ etiquetas são desenhos derivados do modelo — a fonte continua sendo o modelo.
 ## Persistência
 
 - **Projeto**: XRecord `PROJECT` sob o dicionário `FEITOSA_ELEC`, JSON em
-  chunks de 127 bytes, schema **v4**. Migra automaticamente v1, v2 e v3
+  chunks de 127 bytes, schema **v5**. Migra automaticamente v1–v4
   (projetos antigos entram sem trechos, DPS, DR estruturado e comutação; as
   verificações apontam o que falta). `export_json`/`import_json` permitem
   versionar o modelo fora do DWG; a importação valida quadros, circuitos e
@@ -230,6 +233,20 @@ Exemplo headless (`OpenCADStudio --serve`, uma requisição JSON por linha):
 `plugins` mostra o `input_schema` de cada ferramenta; o host recusa argumentos
 fora do schema antes de chamar o plugin.
 
+## Símbolos dos pontos
+
+O ponto elétrico pode ser um **bloco** ou um **símbolo agrupado**. Em desenhos
+de referência os símbolos vêm explodidos (linha + círculo + hatch + texto na
+mesma camada, sem bloco): nesse caso o vínculo agrupa todos os handles num
+único ponto (`"group": true` em `point_assign`), com XDATA em cada entidade e
+quantitativo contando um ponto. O nome do bloco (ou o tipo da geometria) fica
+gravado em `entity_type`, então o relatório mostra o que foi vinculado.
+
+`require_block` (opcional) recusa entidades que não sejam referência de bloco;
+use quando o padrão do escritório for biblioteca de blocos. O host 2026.49 não
+expõe criação de blocos pela API de plugin, então converter geometria em bloco
+é feito no editor (`BLOCK`) ou pela automação (`block_define`).
+
 ## Limitação relevante do host
 
 O host 2026.49 não oferece `panel_snapshot_for_plugin` a plugins
@@ -245,11 +262,12 @@ caminho recomendado para automação sem GUI.
 
 - `cargo test` no núcleo: **11 testes** (Tabelas 35/36/37, fatores, seção
   mínima, limite de queda customizável, fórmulas mono/trifásica).
-- `cargo test` no plugin: **57 testes** (modelo, migração v1/v2/v3, DPS, DR,
+- `cargo test` no plugin: **63 testes** (modelo, migração v1/v2/v3, DPS, DR,
   comutação, trechos compartilhados, balanceamento de fases, regras,
   quantitativos, relatórios, etiquetas/unifilar/multifilar, ferramentas com um
   host em memória, unicidade de IDs do painel).
 - `cargo clippy --all-targets`: sem avisos.
+- Projeto real **JN24 (PB)**: conduítes lidos de `EL-Condutos (Teto)` (linhas, 4,00 m) e `EL-Condutos (Baixa)` (splines, 5,45 m); símbolos explodidos de `EL-Interruptor`/`EL-Tomadas` agrupados em um ponto cada; indicação de condutores (5 textos) e etiquetas (2) gravadas; cálculo OK; exclusão de circuito após transformar o grupo em bloco limpou o vínculo órfão; DWG salvo e reaberto com modelo, cálculo e camadas intactos.
 - Runtime no host 2026.49 por `--serve` (perfil isolado, sem janela), v0.5.0:
   documento novo → quadro com DPS → 2 circuitos (three-way e DR) → trecho
   compartilhado → 5 pontos → cálculo (C1 e C2 OK) → verificação (0 erro,

@@ -19,6 +19,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{LazyLock, Mutex};
 
+use document::EntityType;
 use ocs_plugin_api::dialog::{
     ButtonStyle, DialogControl, DialogValue, PanelDef, PanelStyle, TextStyle,
 };
@@ -70,6 +71,8 @@ const CMD_TAG_POINTS: &str = "ELEC_TAG_POINTS";
 const CMD_UNIFILAR: &str = "ELEC_UNIFILAR";
 const CMD_MULTIFILAR: &str = "ELEC_MULTIFILAR";
 const CMD_GO_FINDING: &str = "ELEC_GO_FINDING";
+const CMD_ADD_CONDUIT: &str = "ELEC_ADD_CONDUIT";
+const CMD_TAG_CONDUITS: &str = "ELEC_TAG_CONDUITS";
 
 const STATUS_ID: &str = "status";
 const SELECTION_ID: &str = "selection_status";
@@ -569,6 +572,8 @@ impl BuiltinPlugin for ElectricalPlugin {
             CMD_LOAD_BOARD => command_load_board(host),
             CMD_DELETE_BOARD => command_delete_board(host),
             CMD_TAG_POINTS => command_tag_points(host),
+            CMD_ADD_CONDUIT => command_add_conduit(host),
+            CMD_TAG_CONDUITS => command_tag_conduits(host),
             CMD_UNIFILAR => command_unifilar(host),
             CMD_MULTIFILAR => command_multifilar(host),
             CMD_GO_FINDING => command_go_to_finding(host),
@@ -596,15 +601,24 @@ impl CadModule for ElectricalModule {
     fn ribbon_groups(&self) -> &[RibbonGroup] {
         static GROUPS: std::sync::OnceLock<Vec<RibbonGroup>> = std::sync::OnceLock::new();
         GROUPS.get_or_init(|| {
-            vec![RibbonGroup {
-                title: "Projeto elétrico",
-                tools: vec![
-                    large_tool(CMD_PANEL, "Painel", ICON_PANEL),
-                    large_tool(CMD_CALC, "Calcular", ICON_CALC),
-                    large_tool(CMD_VERIFY, "Verificar", ICON_VERIFY),
-                    large_tool(CMD_EXPORT, "Relatório", ICON_REPORT),
-                ],
-            }]
+            vec![
+                RibbonGroup {
+                    title: "Projeto elétrico",
+                    tools: vec![
+                        large_tool(CMD_PANEL, "Painel", ICON_PANEL),
+                        large_tool(CMD_CALC, "Calcular", ICON_CALC),
+                        large_tool(CMD_VERIFY, "Verificar", ICON_VERIFY),
+                        large_tool(CMD_EXPORT, "Relatório", ICON_REPORT),
+                    ],
+                },
+                RibbonGroup {
+                    title: "Eletrodutos",
+                    tools: vec![
+                        large_tool(CMD_ADD_CONDUIT, "Trecho", ICON_VERIFY),
+                        large_tool(CMD_TAG_CONDUITS, "Condutores", ICON_REPORT),
+                    ],
+                },
+            ]
         })
     }
 }
@@ -1162,6 +1176,18 @@ fn command_assign_point(host: &mut dyn HostApi) -> Result<(), String> {
         );
     }
 
+    // Tipo real (nome do bloco, quando a entidade é referência de bloco).
+    let found = host.entities_batch(&handles)?;
+    let mut types: HashMap<u64, String> = HashMap::new();
+    for (handle, entity) in handles.iter().zip(found.iter()) {
+        let label = match entity {
+            Some(EntityType::Insert(insert)) => insert.block_name.clone(),
+            Some(other) => crate::tools::entity_type_name(other).to_string(),
+            None => "ausente".to_string(),
+        };
+        types.insert(handle.value(), label);
+    }
+
     host.push_undo("Vincular pontos elétricos");
     let mut assigned = 0usize;
     let mut failed = 0usize;
@@ -1170,7 +1196,8 @@ fn command_assign_point(host: &mut dyn HostApi) -> Result<(), String> {
         let point = ElectricalPoint {
             uuid: uuid.clone(),
             entity_handle: handle.value(),
-            entity_type: String::new(),
+            handles: Vec::new(),
+            entity_type: types.get(&handle.value()).cloned().unwrap_or_default(),
             kind,
             circuit_id: circuit_id.clone(),
             power_w: power,
@@ -1250,6 +1277,7 @@ fn command_clear_point(host: &mut dyn HostApi) -> Result<(), String> {
         let before = project.points.len();
         project.points.retain(|point| {
             point.entity_handle != handle.value()
+                && !point.handles.contains(&handle.value())
                 && uuid.as_ref().is_none_or(|value| &point.uuid != value)
         });
         if project.points.len() != before {
@@ -1307,13 +1335,33 @@ fn command_verify(host: &mut dyn HostApi) -> Result<(), String> {
 
     // Vínculo XDATA ↔ modelo: só o host sabe se a entidade ainda existe.
     for point in &project.points {
-        if point.entity_handle == 0 {
+        if point.entity_handle == 0 && point.handles.is_empty() {
             continue;
         }
-        let handle = Handle::new(point.entity_handle);
-        match read_entity_uuid(host, handle) {
-            Some(uuid) if uuid == point.uuid => {}
-            Some(uuid) => findings.push(Finding {
+        // Um símbolo agrupado tem XDATA em cada entidade: vale a primeira que
+        // ainda existir e casar com o UUID do ponto.
+        let list = if point.handles.is_empty() {
+            vec![point.entity_handle]
+        } else {
+            point.handles.clone()
+        };
+        let mut outcome = None;
+        for value in &list {
+            if *value == 0 {
+                continue;
+            }
+            match read_entity_uuid(host, Handle::new(*value)) {
+                Some(uuid) if uuid == point.uuid => {
+                    outcome = Some(None);
+                    break;
+                }
+                Some(uuid) => outcome = Some(Some(uuid)),
+                None => {}
+            }
+        }
+        match outcome {
+            Some(None) => {}
+            Some(Some(uuid)) => findings.push(Finding {
                 code: "XDT-001",
                 severity: Severity::Warning,
                 circuit_id: Some(point.circuit_id.clone()),
@@ -1850,24 +1898,41 @@ fn command_tag_points(host: &mut dyn HostApi) -> Result<(), String> {
     if project.points.is_empty() {
         return Err("nenhum ponto vinculado para etiquetar.".to_string());
     }
-    let handles: Vec<Handle> = project
-        .points
-        .iter()
-        .filter(|point| point.entity_handle != 0)
-        .map(|point| Handle::new(point.entity_handle))
-        .collect();
+    let mut handles: Vec<Handle> = Vec::new();
+    for point in &project.points {
+        let list = if point.handles.is_empty() {
+            vec![point.entity_handle]
+        } else {
+            point.handles.clone()
+        };
+        for value in list {
+            let handle = Handle::new(value);
+            if !handle.is_null() && !handles.contains(&handle) {
+                handles.push(handle);
+            }
+        }
+    }
     if handles.is_empty() {
         return Err("os pontos não têm handle de entidade (migração v1).".to_string());
     }
     let found = host.entities_batch(&handles)?;
-    let anchors: Vec<(u64, [f64; 3])> = handles
+    let mut located: HashMap<u64, [f64; 3]> = HashMap::new();
+    for (handle, entity) in handles.iter().zip(found.iter()) {
+        if let Some(anchor) = entity.as_ref().and_then(drafting::anchor_of) {
+            located.insert(handle.value(), anchor);
+        }
+    }
+    let anchors: Vec<(u64, [f64; 3])> = project
+        .points
         .iter()
-        .zip(found.iter())
-        .filter_map(|(handle, entity)| {
-            entity
-                .as_ref()
-                .and_then(drafting::anchor_of)
-                .map(|anchor| (handle.value(), anchor))
+        .filter_map(|point| {
+            let list = if point.handles.is_empty() {
+                vec![point.entity_handle]
+            } else {
+                point.handles.clone()
+            };
+            list.iter()
+                .find_map(|handle| located.get(handle).map(|anchor| (*handle, *anchor)))
         })
         .collect();
     if anchors.is_empty() {
@@ -1962,6 +2027,97 @@ fn command_diagram(host: &mut dyn HostApi, multifilar: bool) -> Result<(), Strin
     } else {
         "Elétrica: clique no ponto de inserção do unifilar (a camada ELEC-UNIFILAR foi criada)."
     });
+    Ok(())
+}
+
+/// Cria um trecho a partir das linhas/polilinhas selecionadas.
+///
+/// O comprimento sai da geometria e o nível, da camada (por exemplo
+/// `EL-Condutos (Baixa)` → `Baixa`). Origem, destino e circuitos ficam
+/// marcados para ajuste; a indicação de condutores é o passo seguinte.
+fn command_add_conduit(host: &mut dyn HostApi) -> Result<(), String> {
+    let handles = unique_selection(host);
+    if handles.is_empty() {
+        return Err(
+            "selecione as linhas/polilinhas que representam o traçado do trecho".to_string(),
+        );
+    }
+    let found = host.entities_batch(&handles)?;
+    let mut level = String::new();
+    let mut measurable = 0usize;
+    let mut total = 0.0f64;
+    for entity in found.iter().flatten() {
+        if let Some(length) = drafting::entity_length(entity) {
+            measurable += 1;
+            total += length;
+        }
+        if level.is_empty() {
+            level = conduit_level_from_layer(entity.common().layer.as_str());
+        }
+    }
+    if measurable == 0 {
+        return Err(
+            "nenhuma entidade selecionada tem comprimento medível (use linhas ou polilinhas)"
+                .to_string(),
+        );
+    }
+    let circuit = {
+        let draft = draft();
+        if draft.circuit_select.is_empty() {
+            None
+        } else {
+            Some(circuit_id_from_text(&draft.circuit_select))
+        }
+    };
+    let mut args = serde_json::json!({
+        "from": "INICIO",
+        "to": "FIM",
+        "level": level,
+        "handles": handles.iter().map(|handle| handle.value()).collect::<Vec<_>>(),
+        "notes": "Criado da seleção; ajuste origem/destino e circuitos.",
+    });
+    if let Some(circuit) = circuit {
+        args["circuits"] = serde_json::json!([circuit]);
+    }
+    let response = tools::call(host, "conduit_upsert", &args.to_string())?;
+    let value: serde_json::Value = serde_json::from_str(&response).unwrap_or_default();
+    host.push_info(&format!(
+        "Elétrica: trecho {} criado a partir de {} entidade(s), {:.2} m. Ajuste origem/destino e rode Condutores.",
+        value["conduit_id"].as_str().unwrap_or("?"),
+        measurable,
+        total
+    ));
+    Ok(())
+}
+
+fn conduit_level_from_layer(layer: &str) -> String {
+    let upper = layer.to_ascii_uppercase();
+    let table = [
+        ("BAIXA", "Baixa"),
+        ("MEDIA", "Média"),
+        ("MÉDIA", "Média"),
+        ("ALTA", "Alta"),
+        ("TETO", "Teto"),
+        ("PISO", "Piso"),
+        ("PAREDE", "Parede"),
+        ("DIRETA", "Direta"),
+    ];
+    table
+        .iter()
+        .find(|(needle, _)| upper.contains(needle))
+        .map(|(_, label)| (*label).to_string())
+        .unwrap_or_default()
+}
+
+/// Desenha a indicação de condutores nos trechos que têm geometria.
+fn command_tag_conduits(host: &mut dyn HostApi) -> Result<(), String> {
+    let response = tools::call(host, "conduit_tag", "{}")?;
+    let value: serde_json::Value = serde_json::from_str(&response).unwrap_or_default();
+    host.push_info(&format!(
+        "Elétrica: indicação de condutores em {} trecho(s) na camada {}.",
+        value["tagged"].as_u64().unwrap_or(0),
+        value["layer"].as_str().unwrap_or(drafting::CONDUIT_LAYER)
+    ));
     Ok(())
 }
 
