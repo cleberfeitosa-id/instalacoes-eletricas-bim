@@ -4,7 +4,7 @@
 
 ## Conclusão executiva
 
-O caso de referência é útil para iniciar o plugin: contém pontos, cargas, rótulos de circuito, comandos, quadros, geometrias de condutos e listas de cabos/materiais. Não contém, porém, uma topologia elétrica completa e normalizada que possamos simplesmente importar e tratar como verdade. Os circuitos aparecem principalmente em Psets do exportador AltoQi; os trechos de conduto não carregam uma relação explícita circuito→trecho, e o IFC não representa circuitos/sistemas elétricos com as entidades e relações IFC correspondentes.
+O caso de referência é útil para iniciar o plugin: contém pontos, cargas, rótulos de circuito, comandos, quadros, geometrias de condutos e listas de cabos/materiais. Não contém, porém, uma topologia elétrica completa e normalizada que possamos simplesmente importar e tratar como verdade. Os circuitos aparecem principalmente em Psets do exportador suíte de referência; os trechos de conduto não carregam uma relação explícita circuito→trecho, e o IFC não representa circuitos/sistemas elétricos com as entidades e relações IFC correspondentes.
 
 O principal bloqueio de integração que parecia existir foi reduzido: o OpenCAD instalado é 2026.47.0, e o contrato/API correspondente está disponível no código oficial do OpenCAD. O contrato permite construir um plugin nativo, selecionar e alterar entidades, persistir XDATA e receber alterações do documento. O código atual do projeto não usa essa API: o crate chamado `opencad-plugin` ainda é somente uma CLI JSON. Compilei o template oficial de plugin contra o contrato da versão instalada, mas ainda não carreguei nem testei um plugin dentro da aplicação.
 
@@ -21,19 +21,19 @@ A leitura local do IFC retornou schema **IFC4X3** e 1.298 produtos:
 
 | Tipo | Quantidade | O que serve como base |
 |---|---:|---|
-| `IfcLightFixture` | 299 | Luminárias com potência, fp, quantidade de lâmpadas, circuito/quadro/pavimento e token de comando nos Psets AltoQi |
+| `IfcLightFixture` | 299 | Luminárias com potência, fp, quantidade de lâmpadas, circuito/quadro/pavimento e token de comando nos Psets do exportador |
 | `IfcJunctionBox` | 320 | Caixas; 312 têm Pset de ponto/circuito, incluindo tomadas e interruptores |
 | `IfcCableCarrierSegment` | 661 | Segmentos de eletroduto, canaleta, calha/suporte, com dimensões e itens associados |
 | `IfcElectricDistributionBoard` | 3 | QM1, QD1, QD2; Psets registram tensão, esquema, fases, alimentação textual e proteção |
 | Outros produtos | 15 | `IfcBuildingElementProxy`, `IfcFlowMeter`, fittings e estrutura espacial |
 
-**Pontos/cargas e circuitos:** encontrei Psets `AltoQi_Builder-Ponto1`, `Pset_ElectricalDeviceCommon-Ponto1` e `Circuito`. Os Psets incluem potência, fp, requisito de aterramento, tipo do ponto e campos `Circuito_N`, `Quadro_N`, `Pavimento_do_circuito_N` e `Comando_N`. A extração encontrou **44 chaves distintas de circuito/quadro/pavimento/descrição**, **731 campos de associação circuito em Psets** e **611 vínculos únicos elemento→circuito** após deduplicar a mesma caixa/circuito repetida em múltiplos comandos. O documento prévio de consolidação afirma 732 relações; a diferença de uma ocorrência precisa ser reconciliada antes de usar totais como baseline.
+**Pontos/cargas e circuitos:** encontrei os Psets do exportador (potência/fp/fluxo), `Pset_ElectricalDeviceCommon-Ponto1` e `Circuito`. Os Psets incluem potência, fp, requisito de aterramento, tipo do ponto e campos `Circuito_N`, `Quadro_N`, `Pavimento_do_circuito_N` e `Comando_N`. A extração encontrou **44 chaves distintas de circuito/quadro/pavimento/descrição**, **731 campos de associação circuito em Psets** e **611 vínculos únicos elemento→circuito** após deduplicar a mesma caixa/circuito repetida em múltiplos comandos. O documento prévio de consolidação afirma 732 relações; a diferença de uma ocorrência precisa ser reconciliada antes de usar totais como baseline.
 
 O campo `Tipo de ponto` nos Psets registra quantidades de dispositivos (não necessariamente a quantidade de entidades geométricas): 299 lâmpadas, 378 tomadas 2P+T, 53 interruptores simples e 2 interruptores paralelos. O IFC também registra 30 rótulos de comando e suas associações textuais. Na extração semântica, não encontrei um tipo de ponto explícito de interruptor intermediário/four-way; isso não prova que o símbolo não exista no DWG.
 
-**Quadros:** os três boards trazem `3F+N`, fases `R+S+T` e tensão `380/220 V`. Os Psets indicam QM1 como alimentação de QD1 e QM1 como alimentação textual de QD2; os nomes/alimentações precisam ser normalizados e confirmados contra o projeto antes de construir a hierarquia canônica. Proteções e corrente nominal aparecem nos dados AltoQi/Pset. Os Psets registram um campo `DPS - Quantidade`, mas isso sozinho não descreve a topologia ou os parâmetros necessários para verificar DPS/DR.
+**Quadros:** os três boards trazem `3F+N`, fases `R+S+T` e tensão `380/220 V`. Os Psets indicam QM1 como alimentação de QD1 e QM1 como alimentação textual de QD2; os nomes/alimentações precisam ser normalizados e confirmados contra o projeto antes de construir a hierarquia canônica. Proteções e corrente nominal aparecem nos dados suíte de referência/Pset. Os Psets registram um campo `DPS - Quantidade`, mas isso sozinho não descreve a topologia ou os parâmetros necessários para verificar DPS/DR.
 
-**Eletrodutos e cabos:** os 661 `IfcCableCarrierSegment` não têm Pset `Circuito`. Não há no arquivo `IfcDistributionCircuit`, `IfcDistributionSystem` nem relações `IfcRelConnects*`. Logo, não há grafo elétrico semântico circuito→caixa/segmento→condutor para importar diretamente. Há informações aproveitáveis: geometria, comprimento/dimensões e `AltoQi_QiBuilder-Itens_Associados`, que pode listar eletrodutos e cabos por seção/cor e comprimentos estimados em cada segmento. Precisamos validar unidades, significado dos valores, precisão e consistência com geometria; não inferir automaticamente que essas listas identificam corretamente os circuitos que passam por cada trecho.
+**Eletrodutos e cabos:** os 661 `IfcCableCarrierSegment` não têm Pset `Circuito`. Não há no arquivo `IfcDistributionCircuit`, `IfcDistributionSystem` nem relações `IfcRelConnects*`. Logo, não há grafo elétrico semântico circuito→caixa/segmento→condutor para importar diretamente. Há informações aproveitáveis: geometria, comprimento/dimensões e o Pset de itens associados do exportador, que pode listar eletrodutos e cabos por seção/cor e comprimentos estimados em cada segmento. Precisamos validar unidades, significado dos valores, precisão e consistência com geometria; não inferir automaticamente que essas listas identificam corretamente os circuitos que passam por cada trecho.
 
 ### DWG e DXF convertido
 
@@ -62,11 +62,11 @@ Os layers `DI-*` mostram que o arquivo já contém um unifilar desenhado. Isso p
 | Área | Aproveitável agora | Lacuna a construir/verificar |
 |---|---|---|
 | Pontos/cargas | IFC já tem potência/fp/tipo/terra para muitos pontos; DXF tem geometria/layers | Importador robusto, esquema canônico, identificadores persistentes e edição sincronizada CAD↔modelo |
-| Circuitos | Labels de circuito, quadro, pavimento e alguns comandos AltoQi | Entidades de circuito normalizadas; validar inconsistências/duplicatas e possibilitar reatribuição |
+| Circuitos | Labels de circuito, quadro, pavimento e alguns comandos do exportador | Entidades de circuito normalizadas; validar inconsistências/duplicatas e possibilitar reatribuição |
 | Comandos | Tokens de comando e tipos de interruptor simples/paralelo em Psets | Relações explícitas switch→retorno→luminárias e validação de three-way/four-way |
 | Quadros/proteções | 3 quadros, tensão/fases/alimentações e dados textuais de proteções | Hierarquia validada, circuitos alimentadores, fases por saída, regras/propriedades DR/DPS e barramentos |
 | Condutos/fios | 661 geometrias, dimensões e listas de materiais/cabos em Psets | Topologia conectada e relações por trecho; condutores efetivamente atravessando cada segmento; ocupação verificável |
-| Quantitativos | Listas de itens AltoQi e comprimentos candidatos | Medição reproduzível por percurso e função/fase, com unidades e critérios de perdas declarados |
+| Quantitativos | Listas de itens do exportador e comprimentos candidatos | Medição reproduzível por percurso e função/fase, com unidades e critérios de perdas declarados |
 | Unifilar | Layers e entidades do unifilar existente no DXF | Modelo gerador paramétrico, atualização e rastreio do diagrama ao circuito/quadros |
 | Atualização | API do host anuncia mudanças e fornece handles/registros | Grafo de dependências, invalidação seletiva, estados stale e recálculo testado |
 | Integração | SDK/contrato instalado e template compila | Adaptar crate atual a `cdylib`, adicionar manifesto/comandos/UI e provar salvar/reabrir em OpenCAD |
@@ -124,7 +124,7 @@ O fluxo de ponta a ponta apresentado pelo ARGOPOWER organiza o trabalho em: dist
 
 O changelog público apresenta exemplos concretos de maturação do modelo: dois circuitos por ponto com potência por circuito, novas regras de dimensionamento/fatores de correção e seção do terra, aviso de projeto alterado após o último processamento, separação de circuito terminal versus queda acumulada, e correção de casos de fio/retorno em comandos paralelos.[5] Para nós, isso reforça que o modelo deve representar relações e proveniência explicitamente e ter fixtures de regressão para os casos de comando e recálculo.
 
-A página BIM do fornecedor descreve importar IFC arquitetônico, posicionar a instalação em 3D e exportar o projeto elétrico em IFC com circuitos como sistemas.[6] No nosso caso, como já existe IFC AltoQi e DXF roundtrip, a prioridade é um adapter que preserve/relacione identidades e produza relatório das lacunas — não assumir que a importação trará as relações de eletroduto/circuito que faltam no IFC.
+A página BIM do fornecedor descreve importar IFC arquitetônico, posicionar a instalação em 3D e exportar o projeto elétrico em IFC com circuitos como sistemas.[6] No nosso caso, como já existe o IFC e o DXF de referência, a prioridade é um adapter que preserve/relacione identidades e produza relatório das lacunas — não assumir que a importação trará as relações de eletroduto/circuito que faltam no IFC.
 
 ### O que não assumir/copy
 

@@ -6,7 +6,7 @@ A native electrical-design plugin for [OpenCAD Studio](https://github.com/HakanS
 built for Brazilian low-voltage installations (NBR 5410-oriented) and for
 driving the whole design from AI clients, MCP or CI — not only from a GUI.
 
-**Version 0.8.0** · GPL-3.0-only · macOS arm64 binary published as GitHub
+**Version 0.9.0** · GPL-3.0-only · macOS arm64 binary published as GitHub
 Release assets · OpenCAD Studio 2026.49 (plugin API 46).
 
 > The calculation core is experimental: it is not a conformity assessment and
@@ -18,9 +18,8 @@ Release assets · OpenCAD Studio 2026.49 (plugin API 46).
 ## Why this project exists
 
 Electrical design in CAD is usually a pile of disconnected text, exploded
-symbols and manual spreadsheets. Commercial suites solve the workflow well —
-AltoQi **Builder** (formerly QiBuilder) is the benchmark here, with no
-affiliation and no compatibility claim; this project is the open,
+symbols and manual spreadsheets. Commercial suites solve the workflow well;
+this project is the open,
 automation-first alternative. The plugin keeps the **drawing as the source of
 truth** while making the model explicit:
 
@@ -33,17 +32,18 @@ truth** while making the model explicit:
 - the same operations are exposed as **19 typed tools** so an AI agent, an MCP
   client or a CI job can build and check a project without the GUI.
 
-## Features (0.8.0)
+## Features (0.9.0)
 
 | Area | What it does |
 |---|---|
-| Project | default voltage, system, frequency, ambient temperature, utility, standard, conduit layers |
+| Project | default voltage, system, frequency, ambient temperature, utility, standard, conduit layers, **custom voltage-drop limit** |
 | Boards | QD/QM with parent hierarchy, phases, own voltage, main breaker, declared DPS (type, In kA, Up kV, poles) |
-| Circuits | kind, board, phase (R/S/T/auto), length, installation method A1–D, insulation, grouping, breaker, declared DR (sensitivity/poles/current), switching (simple / three-way / four-way), conductor composition per function |
+| Circuits | kind, board, phase (R/S/T/auto), length, installation method A1–D, insulation, grouping, breaker, **declared demand factor**, **feeder link (`feeds_board_id`)**, declared DR (sensitivity/poles/current), switching (simple / three-way / four-way), conductor composition per function |
 | Points | assigned by handles or selection, single entity or **grouped exploded symbol** (line + circle + hatch counts as one point), power, power factor, wet area, block/type recorded |
-| Calculation | current, minimum section per circuit kind, corrected ampacity, breaker, voltage drop, per-circuit status; edits invalidate the result |
+| Calculation | current (**with demand factor applied**), minimum section per circuit kind, corrected ampacity, breaker (10–100 A), voltage drop, **cumulative voltage drop over the feeder cascade**, per-circuit status; edits invalidate the result |
+| Demand | per-board demand totals (`demand_totals`, `total_demand_w`) |
 | Verification | 40+ rules with severity, target, action and reference (dimensioning, protection, phase balance, DR, DPS, switching, conduits, XDATA↔drawing links) |
-| Conduits | **marked from layers/selection without asking for endpoints**: one run per entity, measured length, installation level from layer name, assigned circuit |
+| Conduits | **marked from layers/selection without asking for endpoints**: one run per entity, measured length, installation level from layer name, assigned circuit; **graduated fill limit by cable count (40/31/28%)** |
 | Conductor indication | symbolic mark on the conduit: one tick per conductor, per-circuit label (phases/neutral/PE/returns/travellers + section) and conduit spec (material, Ø mm, trade inch size, level) |
 | Diagrams | unifilar and multifilar (one line per conductor) on dedicated layers; components drawn from an internal vector library or from project block symbols |
 | Delivery | CSV (summary, points, quantities) and Markdown report, plus full JSON export/import |
@@ -56,7 +56,7 @@ OpenCAD Studio host (2026.49, plugin API 46)
 ├── external process: electric-opencad-plugin (cdylib, Rust)
 │   ├── panel + ribbon (ELEC_* commands)
 │   ├── tools()/call_tool()  ← AI, MCP, CI
-│   ├── electrical_model    ← project model, schema v7, migrations v1→v7
+│   ├── electrical_model    ← project model, schema v8, migrations v1→v8
 │   ├── checks              ← rule engine
 │   ├── drafting            ← labels, unifilar/multifilar, conduit marks
 │   ├── quantities          ← conductors, conduits, boxes, breakers
@@ -93,7 +93,7 @@ before calling the plugin.
 ### From the Plugin Manager (recommended)
 
 OpenCAD Studio → **Plugin Manager → Add repository** →
-`cleberfeitosa-id/instalacoes-eletricas-bim`, pick release `v0.8.0`, install.
+`cleberfeitosa-id/instalacoes-eletricas-bim`, pick release `v0.9.0`, install.
 
 Each release must publish exactly two assets, which is what the manager reads:
 

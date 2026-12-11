@@ -10,7 +10,7 @@
 | Item | Resultado | Fonte |
 |---|---|---|
 | **Tipologia/uso declarada** | RESIDENCIAL | IfcProject no IFC elétrico (`JN24_BLO_PB_ELE_IL&TO_Realista-IFC4X3.ifc`) |
-| **Software exportador (elétrico)** | AltoQi Builder 2025 / Bonsai 0.8.6 / IfcOpenShell 0.8.6 | IfcApplication no cabeçalho IFC |
+| **Software exportador (elétrico)** | Suíte de referência 2025 / Bonsai 0.8.6 / IfcOpenShell 0.8.6 | IfcApplication no cabeçalho IFC |
 | **Software exportador (arquitetônico)** | Autodesk Revit 2026 (PTB) / ODA SDAI 25.12 | IFC arquitetônico (`JN25_BLOCO_O_RVT_ARQ_041125.ifc`) |
 | **Pavimentos elétricos** | 2 (Térreo, Superior) | IfcBuildingStorey no IFC elétrico |
 | **Pavimentos arquitetônicos** | 7 níveis (Calçada, Térreo, Forro, P. Superior, Forro Superior, Laje Final, Reservatório) | IfcBuildingStorey no IFC arquitetônico |

@@ -122,6 +122,8 @@ pub fn definitions() -> Vec<PluginTool> {
                     "insulation": {"type": "string", "enum": ["pvc", "epr", "xlpe"]},
                     "grouped_circuits": {"type": "integer", "minimum": 1, "maximum": 6},
                     "breaker_a": {"type": ["number", "null"], "exclusiveMinimum": 0},
+                    "demand_factor": {"type": ["number", "null"], "minimum": 0, "maximum": 1},
+                    "feeds_board_id": {"type": ["string", "null"]},
                     "has_dr": {"type": "boolean"},
                     "dr": {
                         "type": "object",
@@ -622,6 +624,7 @@ fn summary(project: &ElectricalProject) -> Value {
         "points": project.points.len(),
         "conduits": project.conduits.len(),
         "installed_power_w": round2(project.installed_power_w()),
+        "demand_w": round2(project.total_demand_w()),
     })
 }
 
@@ -905,7 +908,9 @@ fn apply_circuit_args(
             grouped_circuits: 1,
             breaker_a: None,
             has_dr: false,
-            dr: None,
+dr: None,
+            demand_factor: None,
+            feeds_board_id: None,
             switch: SwitchSpec::default(),
             notes: String::new(),
             wiring: None,
@@ -963,6 +968,41 @@ fn apply_circuit_args(
         None => {}
         Some(Value::Null) => circuit.breaker_a = None,
         Some(_) => circuit.breaker_a = number_arg(args, "breaker_a")?,
+    }
+    match args.get("demand_factor") {
+        None => {}
+        Some(Value::Null) => circuit.demand_factor = None,
+        Some(_) => {
+            let factor = number_arg(args, "demand_factor")?
+                .ok_or("demand_factor inválido")?;
+            if !factor.is_finite() || factor <= 0.0 || factor > 1.0 {
+                return Err("demand_factor deve estar entre 0 e 1 (1 = sem fator).".to_string());
+            }
+            circuit.demand_factor = Some(factor);
+        }
+    }
+    match args.get("feeds_board_id") {
+        None => {}
+        Some(Value::Null) => circuit.feeds_board_id = None,
+        Some(_) => {
+            let target = text_arg(args, "feeds_board_id")?.unwrap_or_default();
+            let target = target.trim().to_string();
+            if target.is_empty() {
+                circuit.feeds_board_id = None;
+            } else {
+                if project.find_board(&target).is_none() {
+                    return Err(format!(
+                        "o quadro {target} não existe; cadastre-o antes de alimentá-lo"
+                    ));
+                }
+                if Some(target.as_str()) == circuit.board_id.as_deref() {
+                    return Err(
+                        "o circuito não pode alimentar o próprio quadro em que está".to_string()
+                    );
+                }
+                circuit.feeds_board_id = Some(target);
+            }
+        }
     }
     if let Some(has_dr) = bool_arg(args, "has_dr")? {
         circuit.has_dr = has_dr;
@@ -2660,6 +2700,44 @@ mod tests {
     }
 
     #[test]
+    fn circuit_upsert_accepts_demand_factor_and_feeder_link() {
+        let mut project = ElectricalProject {
+            default_voltage_v: Some(220.0),
+            ..ElectricalProject::default()
+        };
+        project.boards.push(Board::new("QG1", "Geral"));
+        project.boards.push(Board::new("QD1", "Distribuição"));
+
+        apply_circuit_args(
+            &mut project,
+            &args(r#"{"id":"AL","length_m":10,"feeds_board_id":"QD1"}"#),
+        )
+        .unwrap();
+        apply_circuit_args(
+            &mut project,
+            &args(r#"{"id":"C1","length_m":10,"demand_factor":0.8}"#),
+        )
+        .unwrap();
+
+        assert_eq!(project.circuits[0].feeds_board_id.as_deref(), Some("QD1"));
+        assert_eq!(project.circuits[1].demand_factor, Some(0.8));
+
+        let error = apply_circuit_args(
+            &mut project,
+            &args(r#"{"id":"C2","length_m":5,"feeds_board_id":"QDX"}"#),
+        )
+        .unwrap_err();
+        assert!(error.contains("QDX"), "{error}");
+
+        let error = apply_circuit_args(
+            &mut project,
+            &args(r#"{"id":"C3","length_m":5,"demand_factor":1.5}"#),
+        )
+        .unwrap_err();
+        assert!(error.contains("demand_factor"), "{error}");
+    }
+
+    #[test]
     fn conduit_is_counted_once_when_shared() {
         let mut project = ElectricalProject {
             default_voltage_v: Some(220.0),
@@ -2679,7 +2757,9 @@ mod tests {
             grouped_circuits: 1,
             breaker_a: None,
             has_dr: false,
-            dr: None,
+dr: None,
+            demand_factor: None,
+            feeds_board_id: None,
             switch: SwitchSpec::default(),
             notes: String::new(),
             wiring: None,

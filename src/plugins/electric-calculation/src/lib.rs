@@ -288,7 +288,10 @@ pub fn voltage_drop(input: &CalculationInput, ib: f64, section_mm2: f64) -> (f64
 }
 
 pub fn select_breaker(ib: f64, iz: f64) -> Result<f64, CalculationError> {
-    [10.0, 16.0, 20.0, 25.0, 32.0, 40.0, 50.0, 63.0]
+    // 10–63 A: IEC 60898-1; 70–100 A: IEC 60947-2 (disjuntores industriais).
+    [
+        10.0, 16.0, 20.0, 25.0, 32.0, 40.0, 50.0, 63.0, 70.0, 80.0, 90.0, 100.0,
+    ]
         .iter()
         .copied()
         .find(|in_a| ib <= *in_a && *in_a <= iz)
@@ -458,6 +461,15 @@ mod tests {
         let report = calculate(input).unwrap();
         assert_eq!(report.secao_adotada_mm2, 2.5);
         assert_eq!(report.disjuntor_recomendado_a, 10.0);
+    }
+
+    #[test]
+    fn breaker_series_extends_beyond_63a() {
+        // IEC 60947-2: 70/80/90/100 A para alimentadores maiores.
+        assert_eq!(select_breaker(65.0, 100.0).unwrap(), 70.0);
+        assert_eq!(select_breaker(75.0, 100.0).unwrap(), 80.0);
+        assert_eq!(select_breaker(95.0, 100.0).unwrap(), 100.0);
+        assert!(select_breaker(101.0, 120.0).is_err());
     }
 
     #[test]

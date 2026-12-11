@@ -20,13 +20,13 @@
 
 ### IFC (JN24_BLO_PB_ELE_IL&TO_Realista-IFC4X3.ifc)
 - **Schema:** IFC4X3_ADD2 (1.298 IfcProduct, 154.820 entidades)
-- **Exportador:** AltoQi Builder 2025 / Bonsai 0.8.6 / IfcOpenShell 0.8.6
+- **Exportador:** Suíte de referência 2025 / Bonsai 0.8.6 / IfcOpenShell 0.8.6
 - **Pavimentos:** 2 (Térreo, Superior)
 - **Quadros:** 3 — QM1 (125A, 380/220V), QD1 (120A, 30 pol.), QD2 (70A, 24 pol.)
 - **Circuitos:** 44 chaves distintas por quadro/pavimento/descrição; ver auditoria local
 - **Associações elemento→circuito:** 731 campos nos Psets IFC, 611 vínculos únicos após deduplicação; consolidações prévias citam 732, reconciliação pendente
 - **Elementos elétricos:** 299 IfcLightFixture, 312 IfcJunctionBox, 661 IfcCableCarrierSegment
-- **Psets:** AltoQi_Builder, Pset_ElectricalDeviceCommon-Ponto1, Pset_LightFixtureTypeCommon
+- **Psets:** Psets do exportador de referência (nome literal no cofre), Pset_ElectricalDeviceCommon-Ponto1, Pset_LightFixtureTypeCommon
 - **Limitação:** sem IfcDistributionSystem/IfcDistributionCircuit explícitos
 
 ### DWG / DXF (JN24_BLO_PB_ELE_IL&TO.dwg)
@@ -85,7 +85,7 @@
 ## 6. Direção arquitetural definida
 
 - **Plataforma:** OpenCAD Studio (Rust, ocs_io, ocs_api) — autoria 2D/3D
-- **Referência funcional:** QiBuilder (AltoQi) — fluxo de pontos/circuitos/dimensionamento
+- **Referência funcional:** suíte comercial brasileira — fluxo de pontos/circuitos/dimensionamento
 - **MVP:** Circuitos de iluminação e TUG conforme NBR 5410 e ENEL CE ET-124
 
 ## 7. Documentos produzidos

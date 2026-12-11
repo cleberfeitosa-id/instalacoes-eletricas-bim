@@ -4,11 +4,11 @@
 
 **Plataforma:** OpenCAD Studio (Rust, ocs_io, ocs_api) — escolhido como plataforma de CAD e autoria 2D/3D, não mais como candidato. Todo o desenvolvimento será em cima da sua arquitetura de plugin, API de automação e ecossistema.
 
-**Referência funcional:** QiBuilder (AltoQi) — as funcionalidades-alvo do MVP espelham o fluxo de trabalho do QiBuilder: lançamento de pontos elétricos, associação a circuitos, dimensionamento de condutores/proteção conforme NBR 5410, e geração de pranchas/diagramas. Não se trata de clonar, mas de atingir o mesmo patamar funcional para o contexto brasileiro.
+**Referência funcional:** suíte comercial brasileira de projeto de instalações (sem menção de marca neste repositório; referência interna registrada no cofre) — as funcionalidades-alvo do MVP espelham esse fluxo de trabalho: lançamento de pontos elétricos, associação a circuitos, dimensionamento de condutores/proteção conforme NBR 5410, e geração de pranchas/diagramas. Não se trata de clonar, mas de atingir o mesmo patamar funcional para o contexto brasileiro.
 
 **Consequências:**
 - A pilha de autoring CAD é OpenCAD (DWG nativo, IFC via ocs_io/ifc_plan, plugin SDK).
-- O IFC exportado pelo QiBuilder (AltoQi_Builder psets) é o formato de intercâmbio de referência — ler, interpretar e reproduzir esses psets.
+- O IFC do projeto de referência (com os Psets do exportador) é o formato de intercâmbio de referência — ler, interpretar e reproduzir o esquema de dados observado nele.
 - O núcleo de cálculos elétricos (dimensionamento, queda de tensão, proteção) é independente do CAD, mas integrado via plugin.
 - Nenhuma outra plataforma CAD (AutoCAD, BricsCAD, QGIS) será considerada como alternativa de autoring.
 
@@ -33,7 +33,7 @@
 
 - O inventário IFC/DWG do caso de referência foi extraído; a leitura dos Psets IFC, do DXF e o limite de ausência de topologia estão atualizados em `docs/levantamento-tecnico-plugin.md`.
 - Foi registrada anteriormente uma prova de persistência CAD básica no OpenCAD 2026.48 e uma prova IFC2PLAN. A auditoria atual encontrou OpenCAD 2026.47.0 instalado; nem a prova histórica nem a compilação do template comprovam o carregamento do plugin elétrico ou seu round-trip de dados no host.
-- O IFC foi lido via IfcOpenShell para esta auditoria. Ele contém amostra rica de propriedades AltoQi, mas não modela explicitamente a topologia de circuitos/condutos; não é uma referência completa de cálculo.
+- O IFC foi lido via IfcOpenShell para esta auditoria. Ele contém amostra rica de propriedades do exportador de referência, mas não modela explicitamente a topologia de circuitos/condutos; não é uma referência completa de cálculo.
 
 ## Evidências do caso de referência (JN24_BLO_PB_ELE_IL&TO)
 
@@ -50,7 +50,7 @@
 - **661 IfcCableCarrierSegment** (eletrodutos/bandejas) — sem Pset Circuito, apenas geometria
 - **3 IfcElectricDistributionBoard**: QM1, QD1, QD2
 - **NÃO existem** IfcDistributionSystem, IfcDistributionCircuit ou IfcEnergyConversionDevice
-- **Psets principais**: `Circuito` (circuito/quadro/pavimento/comando), `Identificação_Elemento` (aplicação/classe/descrição), `AltoQi_Builder` (dimensões/indicação/posição), `AltoQi_Builder-Ponto1` (potência/fp/fluxo), `Pset_ElectricalDeviceCommon-Ponto1` (HasProtectiveEarth, NominalCurrent), `Pset_LightFixtureTypeCommon`/`-Ponto1`
+- **Psets principais**: `Circuito` (circuito/quadro/pavimento/comando), `Identificação_Elemento` (aplicação/classe/descrição), Psets do exportador de referência (dimensões/indicação/posição; potência/fp/fluxo), `Pset_ElectricalDeviceCommon-Ponto1` (HasProtectiveEarth, NominalCurrent), `Pset_LightFixtureTypeCommon`/`-Ponto1`. Os nomes literais dos Psets do exportador estão no inventário interno (cofre).
 
 ### DXF roundtrip (JN24_BLO_PB_ELE_IL&TO-roundtrip.dxf)
 - **Origem**: DWG AutoCAD 2018/2019/2020, exportado por OpenCAD Studio 2026.48

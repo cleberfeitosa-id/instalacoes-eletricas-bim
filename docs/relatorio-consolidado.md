@@ -15,7 +15,7 @@ pendências P5 e P6 e adicionam 7 novos itens coletados.
 | Item solicitado | Fonte | Status | Observação |
 |---|---|---|---|
 | **Tipologia/uso do empreendimento** | t_04ae08ac | ✅ Coletado | `RESIDENCIAL` — lido do IfcProject no IFC elétrico |
-| **Software exportador/gerador** | t_04ae08ac | ✅ Coletado | AltoQi Builder 2025 / Bonsai 0.8.6 / IfcOpenShell 0.8.6 |
+| **Software exportador/gerador** | t_04ae08ac | ✅ Coletado | Suíte de referência 2025 / Bonsai 0.8.6 / IfcOpenShell 0.8.6 |
 | **Número da revisão atual** | t_04ae08ac | ❌ Pendente | Não há campo no IFC; fase registrada é ANTEPROJETO |
 | **Autorização de uso dos arquivos** | t_04ae08ac | ❌ Pendente | Não solicitada/resposta pendente |
 | **Pavimentos (elétricos)** | t_6fbc1f2e | ✅ Coletado | 2 (Térreo, Superior) — confirmado via IFC elétrico |
@@ -66,7 +66,7 @@ pendências P5 e P6 e adicionam 7 novos itens coletados.
 | Item | Valor | Evidência |
 |---|---|---|
 | Tipologia declarada | RESIDENCIAL | IfcProject #154785 (IFC elétrico) |
-| Software exportador (elétrico) | AltoQi Builder 2025 / Bonsai / IfcOpenShell | IfcApplication |
+| Software exportador (elétrico) | Suíte de referência 2025 / Bonsai / IfcOpenShell | IfcApplication |
 | Software exportador (arquitetônico) | Autodesk Revit 2026 / ODA SDAI 25.12 | IfcApplication no IFC arquitetônico |
 | Pavimentos elétricos | 2 (Térreo, Superior) | IFC elétrico |
 | Pavimentos arquitetônicos | 7 níveis (Calçada ao Reservatório) | IFC arquitetônico |

@@ -8,7 +8,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::electrical_model::{
-    CalcStatus, ElectricalProject, PointKind, PHASE_IMBALANCE_LIMIT_PCT, VOLTAGE_DROP_LIMIT_PCT,
+    CalcStatus, ElectricalProject, PointKind, PHASE_IMBALANCE_LIMIT_PCT,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -262,6 +262,21 @@ fn board_rules(project: &ElectricalProject, out: &mut Vec<Finding>) {
                 "critério do projeto — proteção do alimentador",
             ));
         }
+        // Alimentadores declarados apontando para este quadro.
+        let feeders = project.feeder_circuits_of(&board.id);
+        if feeders.len() > 1 {
+            out.push(Finding::new(
+                "QDR-010",
+                Severity::Warning,
+                format!(
+                    "Quadro {} tem {} circuitos alimentadores declarados.",
+                    board.id,
+                    feeders.len()
+                ),
+                "Confirme se é redundância intencional; normalmente um quadro tem um único alimentador.",
+                "critério do projeto — alimentadores",
+            ));
+        }
         let phases = project.board_phases(board);
         if phases >= 3 {
             let balance = project.board_balance(&board.id);
@@ -328,6 +343,36 @@ fn board_rules(project: &ElectricalProject, out: &mut Vec<Finding>) {
 
 fn circuit_rules(project: &ElectricalProject, out: &mut Vec<Finding>) {
     for circuit in &project.circuits {
+        // Relação de alimentador: o circuito alimenta um quadro subordinado.
+        if let Some(target) = circuit.feeds_board_id.as_deref() {
+            if project.find_board(target).is_none() {
+                out.push(
+                    Finding::new(
+                        "QDR-008",
+                        Severity::Error,
+                        format!(
+                            "Circuito {} alimenta o quadro inexistente {target}.",
+                            circuit.id
+                        ),
+                        "Cadastre o quadro ou corrija a relação de alimentação.",
+                        "critério do projeto — alimentadores",
+                    )
+                    .circuit(&circuit.id),
+                );
+            }
+            if circuit.board_id.as_deref() == Some(target) {
+                out.push(
+                    Finding::new(
+                        "QDR-009",
+                        Severity::Error,
+                        format!("Circuito {} alimenta o próprio quadro em que está.", circuit.id),
+                        "Aponte o alimentador para um quadro subordinado diferente do de origem.",
+                        "critério do projeto — alimentadores",
+                    )
+                    .circuit(&circuit.id),
+                );
+            }
+        }
         if circuit.board_id.as_deref().is_none() {
             out.push(
                 Finding::new(
@@ -442,20 +487,38 @@ fn circuit_rules(project: &ElectricalProject, out: &mut Vec<Finding>) {
                         );
                     }
                 }
-                if calc.voltage_drop_pct > VOLTAGE_DROP_LIMIT_PCT {
+                let drop_limit = project.effective_drop_limit_pct();
+                if calc.voltage_drop_pct > drop_limit {
                     out.push(
                         Finding::new(
                             "DIM-005",
                             Severity::Warning,
                             format!(
                                 "Circuito {}: queda de tensão {:.2}% acima do limite adotado de {:.0}%.",
-                                circuit.id, calc.voltage_drop_pct, VOLTAGE_DROP_LIMIT_PCT
+                                circuit.id, calc.voltage_drop_pct, drop_limit
                             ),
                             "Reduza o comprimento, aumente a seção ou revise o percurso.",
                             "NBR 5410 6.2.7 — critério adotado",
                         )
                         .circuit(&circuit.id),
                     );
+                }
+                if let Some(cumulative) = calc.drop_cumulative_pct {
+                    if cumulative > drop_limit {
+                        out.push(
+                            Finding::new(
+                                "DIM-006",
+                                Severity::Warning,
+                                format!(
+                                    "Circuito {}: queda acumulada na cascata de alimentadores {:.2}% excede o limite de {:.0}%.",
+                                    circuit.id, cumulative, drop_limit
+                                ),
+                                "Amplie a seção do circuito ou dos alimentadores da cadeia de quadros.",
+                                "NBR 5410 6.2.7 — queda na alimentação considerada",
+                            )
+                            .circuit(&circuit.id),
+                        );
+                    }
                 }
                 if calc.breaker_a > 0.0 && calc.current_a > calc.breaker_a {
                     out.push(
@@ -833,15 +896,16 @@ fn conduit_rules(project: &ElectricalProject, out: &mut Vec<Finding>) {
 
     let quantities = crate::quantities::compute(project);
     for line in &quantities.conduit_lines {
-        if line.fill_pct > crate::quantities::CONDUIT_FILL_LIMIT * 100.0 + 0.001 {
+        if line.fill_pct > line.fill_limit * 100.0 + 0.001 {
             out.push(Finding::new(
                 "CON-006",
                 Severity::Error,
                 format!(
-                    "Trecho {} com ocupação estimada de {:.1}% (limite adotado {:.0}%).",
+                    "Trecho {} com ocupação estimada de {:.1}% (limite adotado {:.0}% para {} cabo(s)).",
                     line.id,
                     line.fill_pct,
-                    crate::quantities::CONDUIT_FILL_LIMIT * 100.0
+                    line.fill_limit * 100.0,
+                    line.cables
                 ),
                 format!(
                     "Adote diâmetro nominal de {:.0} mm ou redistribua os circuitos.",
@@ -963,7 +1027,9 @@ mod tests {
             grouped_circuits: 1,
             breaker_a: None,
             has_dr: false,
-            dr: None,
+dr: None,
+            demand_factor: None,
+            feeds_board_id: None,
             switch: crate::electrical_model::SwitchSpec::default(),
             notes: String::new(),
             wiring: Some(Wiring::assumed(CircuitKind::Iluminacao, 1)),
@@ -1081,7 +1147,9 @@ mod tests {
                 grouped_circuits: 1,
                 breaker_a: None,
                 has_dr: true,
-                dr: None,
+dr: None,
+                demand_factor: None,
+            feeds_board_id: None,
                 switch: crate::electrical_model::SwitchSpec::default(),
                 notes: String::new(),
                 wiring: Some(Wiring::assumed(CircuitKind::Tug, 1)),

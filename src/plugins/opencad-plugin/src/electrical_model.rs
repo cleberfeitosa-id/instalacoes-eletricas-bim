@@ -19,7 +19,7 @@ use electric_calculation::{
     InstallationMethod, Insulation, SystemType,
 };
 
-pub const SCHEMA_VERSION: u16 = 7;
+pub const SCHEMA_VERSION: u16 = 8;
 pub const APP_ID: &str = "FEITOSA_ELEC";
 pub const PROJECT_RECORD: &str = "PROJECT";
 pub const MAX_NAME: usize = 80;
@@ -77,6 +77,9 @@ pub struct ElectricalProject {
     /// Sem entrada, o diagrama usa a biblioteca vetorial interna do plugin.
     #[serde(default)]
     pub symbols: std::collections::BTreeMap<String, String>,
+    /// Limite de queda de tensão adotado (%) — sobrepõe o padrão global.
+    #[serde(default)]
+    pub voltage_drop_limit_pct: Option<f64>,
     #[serde(default)]
     pub calcs: Vec<CircuitCalc>,
 }
@@ -121,6 +124,7 @@ impl Default for ElectricalProject {
             conduits: Vec::new(),
             conduit_layers: default_conduit_layers(),
             symbols: std::collections::BTreeMap::new(),
+            voltage_drop_limit_pct: None,
             calcs: Vec::new(),
         }
     }
@@ -129,6 +133,54 @@ impl Default for ElectricalProject {
 impl ElectricalProject {
     pub fn touch(&mut self) {
         self.revision = self.revision.saturating_add(1);
+    }
+
+    /// Limite de queda de tensão efetivo do projeto (%): configurado pelo
+    /// projetista ou o padrão global do plugin.
+    pub fn effective_drop_limit_pct(&self) -> f64 {
+        self.voltage_drop_limit_pct
+            .filter(|value| value.is_finite() && *value > 0.0)
+            .unwrap_or(VOLTAGE_DROP_LIMIT_PCT)
+    }
+
+    /// Circuitos que alimentam o quadro informado (`feeds_board_id`).
+    pub fn feeder_circuits_of<'a>(&'a self, board_id: &str) -> Vec<&'a Circuit> {
+        self.circuits
+            .iter()
+            .filter(|circuit| circuit.feeds_board_id.as_deref() == Some(board_id))
+            .collect()
+    }
+
+    /// Quadro de demanda: demanda efetiva por quadro (já com fator aplicado
+    /// no cálculo de cada circuito). Espelha o quadro de demanda do Builder.
+    pub fn demand_totals(&self) -> Vec<(&Option<String>, f64)> {
+        let mut rows: Vec<(&Option<String>, f64)> = Vec::new();
+        for circuit in &self.circuits {
+            let Some(calc) = self.calc_for(&circuit.id) else {
+                continue;
+            };
+            if calc.status == CalcStatus::Error {
+                continue;
+            }
+            if let Some(row) = rows
+                .iter_mut()
+                .find(|(board, _)| **board == circuit.board_id)
+            {
+                row.1 += calc.demand_w;
+            } else {
+                rows.push((&circuit.board_id, calc.demand_w));
+            }
+        }
+        rows
+    }
+
+    pub fn total_demand_w(&self) -> f64 {
+        self.circuits
+            .iter()
+            .filter_map(|circuit| self.calc_for(&circuit.id))
+            .filter(|calc| calc.status != CalcStatus::Error)
+            .map(|calc| calc.demand_w)
+            .sum()
     }
 
     pub fn is_calculation_current(&self) -> bool {
@@ -377,6 +429,7 @@ impl ElectricalProject {
     /// Circuitos vazios ficam pendentes, nunca "aprovados" silenciosamente.
     pub fn recalculate(&mut self) -> usize {
         let revision = self.revision;
+        let drop_limit = self.effective_drop_limit_pct();
         let mut calcs = Vec::new();
         for circuit in &self.circuits {
             let points = self.points_of(&circuit.id);
@@ -415,9 +468,9 @@ impl ElectricalProject {
                             ));
                         }
                     }
-                    if report.queda_tensao_percentual > VOLTAGE_DROP_LIMIT_PCT {
+                    if report.queda_tensao_percentual > drop_limit {
                         warnings.push(format!(
-                            "Queda de tensão {:.2}% acima do limite adotado de {VOLTAGE_DROP_LIMIT_PCT:.0}%.",
+                            "Queda de tensão {:.2}% acima do limite adotado de {drop_limit:.0}%.",
                             report.queda_tensao_percentual
                         ));
                     }
@@ -435,6 +488,7 @@ impl ElectricalProject {
                         breaker_a,
                         ampacity_a: report.capacidade_conducao_a,
                         voltage_drop_pct: report.queda_tensao_percentual,
+                        drop_cumulative_pct: None,
                         status,
                         message: warnings.join(" "),
                     });
@@ -449,9 +503,43 @@ impl ElectricalProject {
                         breaker_a: 0.0,
                         ampacity_a: 0.0,
                         voltage_drop_pct: 0.0,
+                        drop_cumulative_pct: None,
                         status: CalcStatus::Error,
                         message,
                     });
+                }
+            }
+        }
+
+        // Cascata de queda de tensão: acumula as quedas próprias dos
+        // alimentadores acima de cada circuito (relação `feeds_board_id`),
+        // como no quadro de quedas do Builder. Requer cálculo atual de todos
+        // os elos; cadeia incompleta ou cíclica fica sem acumulado.
+        let own_drops: std::collections::HashMap<String, f64> = calcs
+            .iter()
+            .filter(|calc| matches!(calc.status, CalcStatus::Ok | CalcStatus::Warning))
+            .map(|calc| (calc.circuit_id.clone(), calc.voltage_drop_pct))
+            .collect();
+        let drop_limit = self.effective_drop_limit_pct();
+        for index in 0..calcs.len() {
+            let circuit_id = calcs[index].circuit_id.clone();
+            let Some(circuit) = self.find_circuit(&circuit_id) else {
+                continue;
+            };
+            let Some(cumulative) =
+                self.cumulative_drop_pct(&own_drops, circuit)
+            else {
+                continue;
+            };
+            let calc = &mut calcs[index];
+            calc.drop_cumulative_pct = Some(cumulative);
+            if cumulative > drop_limit && calc.voltage_drop_pct <= drop_limit {
+                calc.message.push_str(&format!(
+                    "Queda acumulada {:.2}% (cascata de alimentadores) excede o limite de {drop_limit:.0}%.",
+                    cumulative
+                ));
+                if calc.status == CalcStatus::Ok {
+                    calc.status = CalcStatus::Warning;
                 }
             }
         }
@@ -461,16 +549,74 @@ impl ElectricalProject {
         self.calcs.len()
     }
 
+    /// Queda de tensão acumulada do circuito: a própria + as quedas próprias
+    /// dos alimentadores da cadeia de quadros, seguindo `feeds_board_id`.
+    /// `None` quando a cadeia não dá para fechar com cálculos atuais.
+    pub(crate) fn cumulative_drop_pct(
+        &self,
+        own_drops: &std::collections::HashMap<String, f64>,
+        circuit: &Circuit,
+    ) -> Option<f64> {
+        let mut acc = *own_drops.get(&circuit.id)?;
+        let mut visited: std::collections::HashSet<String> = std::collections::HashSet::new();
+        let mut board = circuit.board_id.clone()?;
+        visited.insert(board.clone());
+        for _ in 0..16 {
+            let feeders = self.feeder_circuits_of(&board);
+            let mut best: Option<(f64, String, String)> = None; // (queda, id, board de origem)
+            let mut uncalculated = false;
+            for feeder in feeders {
+                if feeder.id == circuit.id {
+                    continue;
+                }
+                match own_drops.get(&feeder.id) {
+                    Some(drop) => {
+                        if best.as_ref().map(|(b, _, _)| *drop > *b).unwrap_or(true) {
+                            best = Some((
+                                *drop,
+                                feeder.id.clone(),
+                                feeder.board_id.clone()?,
+                            ));
+                        }
+                    }
+                    None => uncalculated = true,
+                }
+            }
+            match best {
+                Some((drop, _, origin_board)) => {
+                    acc += drop;
+                    if !visited.insert(origin_board.clone()) {
+                        return None; // ciclo de alimentadores
+                    }
+                    board = origin_board;
+                }
+                None => {
+                    return if uncalculated { None } else { Some(acc) };
+                }
+            }
+        }
+        None // cadeia excessivamente profunda: tratada como desconhecida
+    }
+
     fn calculate_circuit(
         &self,
         circuit: &Circuit,
     ) -> Result<(f64, f64, CalculationReport, Vec<String>), String> {
         let points = self.points_of(&circuit.id);
-        let demand_w: f64 = points.iter().map(|point| point.power_w).sum();
+        let installed_w: f64 = points.iter().map(|point| point.power_w).sum();
+        let demand_factor = match circuit.demand_factor {
+            Some(factor) if factor.is_finite() && factor > 0.0 && factor <= 1.0 => factor,
+            Some(factor) => {
+                return Err(format!("Fator de demanda inválido ({factor})."));
+            }
+            None => 1.0,
+        };
+        let demand_w = installed_w * demand_factor;
         let apparent_va: f64 = points
             .iter()
             .map(|point| point.power_w / point.power_factor)
-            .sum();
+            .sum::<f64>()
+            * demand_factor;
         if !demand_w.is_finite() || demand_w <= 0.0 {
             return Err("Potência total inválida.".to_string());
         }
@@ -507,11 +653,16 @@ impl ElectricalProject {
             isolacao: circuit.insulation,
             sistema: circuit_system,
             secao_minima_mm2: circuit.kind.minimum_section_mm2(),
-            queda_maxima_percentual: VOLTAGE_DROP_LIMIT_PCT,
+            queda_maxima_percentual: self.effective_drop_limit_pct(),
         };
         let report = calculate(input).map_err(describe_calculation_error)?;
         let current_a = report.corrente_projeto_a;
         let mut warnings = Vec::new();
+        if demand_factor != 1.0 {
+            warnings.push(format!(
+                "Fator de demanda {demand_factor}: potência instalada {installed_w:.0} W, demanda efetiva {demand_w:.0} W."
+            ));
+        }
 
         if let Some(breaker) = circuit.breaker_a {
             if breaker < current_a {
@@ -824,6 +975,15 @@ pub struct Circuit {
     /// automáticos, corrente igual à do disjuntor).
     #[serde(default)]
     pub dr: Option<DrSpec>,
+    /// Fator de demanda do circuito (1,0 quando ausente). Espelha o cálculo
+    /// de demanda do Builder: a demanda efetiva alimenta os balanceamentos
+    /// e a soma por quadro, e o valor declarado fica registrado no cálculo.
+    #[serde(default)]
+    pub demand_factor: Option<f64>,
+    /// Quadro alimentado por este circuito (relação alimentador → quadro
+    /// subordinado). Habilita a queda de tensão acumulada em cascata.
+    #[serde(default)]
+    pub feeds_board_id: Option<String>,
     /// Topologia de comutação do circuito (simples, three-way, four-way).
     #[serde(default)]
     pub switch: SwitchSpec,
@@ -1236,6 +1396,11 @@ pub struct CircuitCalc {
     pub breaker_a: f64,
     pub ampacity_a: f64,
     pub voltage_drop_pct: f64,
+    /// Queda acumulada pela cascata de alimentadores acima deste circuito
+    /// (inclui a própria). `None` quando não há cadeia de alimentadores ou
+    /// algum elo dela está sem cálculo.
+    #[serde(default)]
+    pub drop_cumulative_pct: Option<f64>,
     pub status: CalcStatus,
     #[serde(default)]
     pub message: String,
@@ -1252,6 +1417,7 @@ impl CircuitCalc {
             breaker_a: 0.0,
             ampacity_a: 0.0,
             voltage_drop_pct: 0.0,
+            drop_cumulative_pct: None,
             status: CalcStatus::Pending,
             message: message.to_string(),
         }
@@ -1464,7 +1630,7 @@ pub fn decode_project_record(chunks: &[Vec<u8>]) -> Result<ElectricalProject, Pr
         .unwrap_or(0);
     match schema {
         1 => migrate_v1(value),
-        2..=7 => {
+        2..=8 => {
             let mut project: ElectricalProject =
                 serde_json::from_value(value).map_err(|_| ProjectRecordError::InvalidJson)?;
             if let Some(voltage) = project.default_voltage_v {
@@ -1550,6 +1716,8 @@ fn migrate_v1(value: serde_json::Value) -> Result<ElectricalProject, ProjectReco
             breaker_a: None,
             has_dr: false,
             dr: None,
+            demand_factor: None,
+            feeds_board_id: None,
             switch: SwitchSpec::default(),
             notes: "Migrado do schema v1; revise comprimento e método.".to_string(),
             wiring: None,
@@ -1658,7 +1826,9 @@ mod tests {
             grouped_circuits: 1,
             breaker_a: None,
             has_dr: false,
-            dr: None,
+dr: None,
+            demand_factor: None,
+            feeds_board_id: None,
             switch: SwitchSpec::default(),
             notes: String::new(),
             wiring: None,
@@ -1874,5 +2044,111 @@ mod tests {
             Some(PointKind::Interruptor)
         );
         assert_eq!(PointKind::from_layer_name("ALVENARIA"), None);
+    }
+
+    fn feeder_scenario() -> ElectricalProject {
+        // QG1 ← alimentador AL → QD1; C1 está no QD1.
+        let mut project = sample_project();
+        project.boards.push(Board::new("QG1", "Quadro geral"));
+        project.boards[0].parent_id = Some("QG1".to_string()); // QD1 pai = QG1
+        project.circuits.push(Circuit {
+            id: "AL".to_string(),
+            name: "Alimentador QD1".to_string(),
+            kind: CircuitKind::Outro,
+            board_id: Some("QG1".to_string()),
+            phase: Phase::Auto,
+            voltage: CircuitVoltage::ProjectDefault,
+            length_m: 15.0,
+            method: InstallationMethod::B1,
+            insulation: Insulation::Pvc,
+            grouped_circuits: 1,
+            breaker_a: None,
+            has_dr: false,
+            dr: None,
+            demand_factor: None,
+            feeds_board_id: Some("QD1".to_string()),
+            switch: SwitchSpec::default(),
+            notes: String::new(),
+            wiring: None,
+        });
+        project.circuits[0].length_m = 12.0; // queda própria pequena em C1
+        // O alimentador precisa de carga para ser calculado.
+        project.points.push(ElectricalPoint {
+            uuid: "00000000-0000-4000-8000-000000000001".to_string(),
+            entity_handle: 7,
+            handles: Vec::new(),
+            entity_type: "Circle".to_string(),
+            kind: PointKind::Equipamento,
+            circuit_id: "AL".to_string(),
+            power_w: 500.0,
+            power_factor: 0.92,
+            description: "Carga do alimentador (prova)".to_string(),
+            wet_area: false,
+        });
+        project
+    }
+
+    #[test]
+    fn demand_factor_reduces_effective_demand() {
+        let mut project = sample_project();
+        project.circuits[0].demand_factor = Some(0.5);
+        project.recalculate();
+        let calc = project.calc_for("C1").unwrap();
+        // 1152 W instalados com fator 0,5 → demanda 576 W e corrente 2,85 A.
+        assert!((calc.demand_w - 576.0).abs() < 0.01);
+        assert!((calc.current_a - 2.8459).abs() < 0.001);
+        assert!(calc.message.contains("Fator de demanda"));
+        assert!((project.total_demand_w() - 576.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn invalid_demand_factor_breaks_calculation() {
+        let mut project = sample_project();
+        project.circuits[0].demand_factor = Some(1.5);
+        project.recalculate();
+        let calc = project.calc_for("C1").unwrap();
+        assert_eq!(calc.status, CalcStatus::Error);
+        assert!(calc.message.contains("Fator de demanda inválido"));
+    }
+
+    #[test]
+    fn cumulative_drop_spans_feeder_chain() {
+        let mut project = feeder_scenario();
+        // Alimentador longo: alta queda própria em AL.
+        project.circuits[1].length_m = 160.0;
+        project.recalculate();
+        let al = project.calc_for("AL").unwrap();
+        let c1 = project.calc_for("C1").unwrap();
+        assert!(al.voltage_drop_pct > 0.5);
+        assert_eq!(c1.drop_cumulative_pct, Some(c1.voltage_drop_pct + al.voltage_drop_pct));
+        assert!(c1.drop_cumulative_pct.unwrap() > c1.voltage_drop_pct);
+    }
+
+    #[test]
+    fn cumulative_drop_exceeding_limit_flags_warning() {
+        let mut project = feeder_scenario();
+        project.circuits[1].length_m = 320.0; // queda do alimentador bem alta
+        project.recalculate();
+        let c1 = project.calc_for("C1").unwrap();
+        assert!(c1.drop_cumulative_pct.unwrap() > VOLTAGE_DROP_LIMIT_PCT);
+        assert_eq!(c1.status, CalcStatus::Warning);
+        assert!(c1.message.contains("Queda acumulada"));
+
+        // Limite configurado maior suprime o aviso.
+        project.voltage_drop_limit_pct = Some(15.0);
+        project.recalculate();
+        let relaxed = project.calc_for("C1").unwrap();
+        assert_ne!(relaxed.status, CalcStatus::Warning);
+    }
+
+    #[test]
+    fn demand_totals_per_board_use_effective_demand() {
+        let mut project = feeder_scenario();
+        project.circuits[0].demand_factor = Some(0.8);
+        project.recalculate();
+        let rows = project.demand_totals();
+        assert_eq!(rows.len(), 2); // QG1 (alimentador) e QD1 (C1)
+        let total: f64 = rows.iter().map(|(_, demand)| *demand).sum();
+        assert!((total - project.total_demand_w()).abs() < 0.01);
     }
 }

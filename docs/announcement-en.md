@@ -3,11 +3,11 @@
 Two ready-to-post versions. Keep the issue links: they make it easy for people
 to pick a task.
 
-Legal framing used here: AltoQi Builder (formerly QiBuilder) is named only as a **workflow
-reference** (nominative use). There is no affiliation, endorsement or
-compatibility claim, and no proprietary data, symbols, tables or code were
-copied. The calculation core is experimental and built from legitimately
-obtained references.
+Legal framing used here: commercial suites are referenced only generically
+(**workflow reference**, no brands). There is no affiliation, endorsement or
+compatibility claim with any vendor, and no proprietary data, symbols, tables
+or code were copied. The calculation core is experimental and built from
+legitimately obtained references.
 
 ---
 
@@ -21,10 +21,9 @@ a spreadsheet. I am building an open-source alternative where the **drawing is
 the source of truth** and the electrical model is explicit, inside
 [OpenCAD Studio](https://github.com/HakanSeven12/OpenCADStudio).
 
-The workflow target is the one commercial suites do well — AltoQi **Builder**
-(formerly QiBuilder) is the reference I benchmark against (no affiliation, no
-compatibility claim,
-just the workflow): boards, circuits, points, conduits, load calculation,
+The workflow target is the one commercial suites do well (no affiliation, no
+compatibility claim, just the workflow): boards, circuits, points, conduits,
+load calculation,
 verification, diagrams and quantities in one place.
 
 What exists today (v0.8.0, GPL-3.0, Rust):
@@ -84,8 +83,8 @@ with corrections are welcome even without a PR.
 
 I am building a GPL-3.0 Rust plugin that puts the electrical model inside the
 DWG: boards, circuits, points, conduit runs, NBR 5410-oriented calculation,
-verification rules, unifilar/multifilar and quantities. Workflow reference is
-AltoQi Builder, formerly QiBuilder (no affiliation, no compatibility claim). 19 typed tools let
+verification rules, unifilar/multifilar and quantities. It benchmarks against
+commercial Brazilian suites (no affiliation, no compatibility claim). 19 typed tools let
 AI/MCP/CI drive it headlessly; 65 tests; validated end-to-end on a real 6 MB
 project.
 

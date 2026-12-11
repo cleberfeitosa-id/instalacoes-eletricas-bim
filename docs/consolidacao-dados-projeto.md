@@ -2,7 +2,7 @@
 
 **Data:** 2026-12-06  
 **Gerado por:** consolidação das respostas das 4 tasks-filha  
-**Direção arquitetural:** OpenCAD Studio + QiBuilder como referência funcional (commit `3becd71`)
+**Direção arquitetural:** OpenCAD Studio + suíte comercial de referência funcional (commit `3becd71`)
 
 ---
 
@@ -12,7 +12,7 @@
 |---|---|---|
 | **Tipologia/uso** | ✅ RESIDENCIAL | IFC IfcProject #154785 |
 | **Revisão atual** | ⬜ Pendente — não consta no IFC | Responsável deve informar |
-| **Software exportador** | ✅ AltoQi Builder 2025 + Bonsai 0.8.6 + IfcOpenShell 0.8.6 | IFC IfcApplication |
+| **Software exportador** | ✅ Suíte de referência 2025 + Bonsai 0.8.6 + IfcOpenShell 0.8.6 | IFC IfcApplication |
 | **Schema IFC** | ✅ IFC4X3 (IFC4X3_ADD2) | Header |
 | **SHA-256 IFC** | `ac827373...6455f83` | Verificado |
 
@@ -79,7 +79,7 @@
 
 - ✅ Arquivos IFC e DWG do caso de referência (JN24_BLO_PB_ELE_IL&TO)
 - ✅ Plataforma de autoria definida: OpenCAD Studio. O histórico registra provas de API de automação, IFC2PLAN e persistência CAD; o ambiente atual identificado é OpenCAD 2026.47.0. O template oficial de plugin compila contra `ocs_plugin_api`, mas o plugin elétrico ainda não foi carregado/testado no host. Ver `docs/levantamento-tecnico-plugin.md`.
-- ✅ Direção arquitetural definida: OpenCAD + QiBuilder como referência
+- ✅ Direção arquitetural definida: OpenCAD + suíte comercial de referência
 - ✅ NBR 5410:2004 identificada (cópia local)
 - ✅ 3 quadros elétricos (QM1, QD1, QD2), 380/220 V, esquema 3F+N
 - ✅ 44 chaves distintas de circuito por quadro/pavimento/descrição

@@ -10,7 +10,7 @@ As páginas do fornecedor descrevem os recursos abaixo; não os testei diretamen
 
 O workflow mostrado nas páginas públicas é vertical: distribuir pontos e luminárias; vincular interruptores/comandos; criar quadros e circuitos e atribuir pontos; traçar condutos; processar dimensionamento e fiação; gerar unifilar/multifilar, vista de quadro, quadro de cargas e prancha.[1] O changelog dá mais detalhe: a descrição pública menciona interruptor intermediário, dois circuitos por ponto com potência por circuito, verificações para comandos paralelos, cálculo de queda de tensão, dimensionamento de condutor de proteção, aviso quando a entrada mudou após o último processamento e atualizações para fatores de correção.[2]
 
-A página BIM descreve importar IFC da arquitetura, lançar a instalação sobre ela, visualizar o conjunto em 3D e exportar o projeto elétrico em IFC; o fornecedor diz que os circuitos são exportados como sistemas IFC.[3] Isso é pertinente ao nosso caso, mas ainda precisamos testar como os Psets AltoQi e os GlobalIds do nosso IFC/DWG se mapeiam para o modelo elétrico canônico.
+A página BIM descreve importar IFC da arquitetura, lançar a instalação sobre ela, visualizar o conjunto em 3D e exportar o projeto elétrico em IFC; o fornecedor diz que os circuitos são exportados como sistemas IFC.[3] Isso é pertinente ao nosso caso, mas ainda precisamos testar como os Psets do exportador e os GlobalIds do nosso IFC/DWG se mapeiam para o modelo elétrico canônico.
 
 ## Padrões a adaptar, não copiar
 

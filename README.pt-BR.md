@@ -2,7 +2,7 @@
 
 **[English](README.md)** · Português
 
-Projeto aberto para apoiar modelagem, documentação e verificação de instalações elétricas prediais no Brasil. O escopo funcional alvo está consolidado neste repositório; o escopo normativo e a alegação de conformidade dependem do caso, das normas/acessos legítimos disponíveis e de revisão independente. Não presumir equivalência ao QiBuilder.
+Projeto aberto para apoiar modelagem, documentação e verificação de instalações elétricas prediais no Brasil. O escopo funcional alvo está consolidado neste repositório; o escopo normativo e a alegação de conformidade dependem do caso, das normas/acessos legítimos disponíveis e de revisão independente. O fluxo de trabalho mira o patamar das suítes comerciais brasileiras, sem vínculo ou alegação de compatibilidade.
 
 ## Estrutura de trabalho
 

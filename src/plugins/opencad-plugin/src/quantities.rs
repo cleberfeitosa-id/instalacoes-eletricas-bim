@@ -8,7 +8,19 @@
 
 use crate::electrical_model::{ElectricalProject, PointKind, SwitchMode};
 
-/// Taxa de ocupação adotada para estimar o diâmetro do eletroduto.
+/// Taxas de ocupação graduadas por quantidade de cabos no eletroduto
+/// (estilo Tabela 38 da NBR 5410: ≤3 → 40%, 4–5 → 31%, ≥6 → 28%).
+/// Estimativa de projeto; critérios de reserva (espaço para adições) são
+/// decisão do projetista.
+pub fn fill_limit_for(cables: u32) -> f64 {
+    match cables {
+        0..=3 => 0.40,
+        4..=5 => 0.31,
+        _ => 0.28,
+    }
+}
+
+/// Compatibilidade: limite histórico adotado quando só havia um cenário.
 pub const CONDUIT_FILL_LIMIT: f64 = 0.40;
 /// Diâmetros nominais usuais (mm) e diâmetro interno aproximado (mm).
 pub const CONDUIT_SIZES: [(f64, f64); 9] = [
@@ -51,9 +63,11 @@ fn internal_diameter(nominal_mm: f64) -> f64 {
         .unwrap_or(nominal_mm * 0.84)
 }
 
-/// Estimativa de diâmetro pela taxa de ocupação adotada.
-pub fn suggest_conduit_diameter(total_cable_area_mm2: f64) -> f64 {
-    let required = total_cable_area_mm2 / CONDUIT_FILL_LIMIT;
+/// Estimativa de diâmetro pela taxa de ocupação graduada pelo número de
+/// cabos do trecho.
+pub fn suggest_conduit_diameter(total_cable_area_mm2: f64, cables: u32) -> f64 {
+    let limit = fill_limit_for(cables);
+    let required = total_cable_area_mm2 / limit;
     CONDUIT_SIZES
         .iter()
         .find(|(_, internal)| {
@@ -76,6 +90,8 @@ pub struct ConduitLine {
     pub fill_pct: f64,
     /// Diâmetro nominal sugerido pela ocupação (mm).
     pub suggested_mm: f64,
+    /// Taxa de ocupação aplicável ao trecho, pelo nº de cabos (fração).
+    pub fill_limit: f64,
     pub declared_mm: Option<f64>,
 }
 
@@ -299,7 +315,8 @@ pub fn compute(project: &ElectricalProject) -> Quantities {
             cable_area_total += f64::from(count) * cable_area(section);
             valid_circuits.push(circuit_id.clone());
         }
-        let suggested_mm = suggest_conduit_diameter(cable_area_total);
+        let suggested_mm = suggest_conduit_diameter(cable_area_total, cables);
+        let fill_limit = fill_limit_for(cables);
         let used_mm = run.diameter_mm.unwrap_or(suggested_mm);
         let used_internal = internal_diameter(used_mm);
         let used_area = std::f64::consts::PI * (used_internal / 2.0) * (used_internal / 2.0);
@@ -318,6 +335,7 @@ pub fn compute(project: &ElectricalProject) -> Quantities {
             cables,
             fill_pct,
             suggested_mm,
+            fill_limit,
             declared_mm: run.diameter_mm,
         });
     }
@@ -373,7 +391,9 @@ mod tests {
             grouped_circuits: 1,
             breaker_a: None,
             has_dr: false,
-            dr: None,
+dr: None,
+            demand_factor: None,
+            feeds_board_id: None,
             switch: crate::electrical_model::SwitchSpec::default(),
             notes: String::new(),
             wiring: Some(Wiring {
@@ -449,6 +469,37 @@ mod tests {
     fn point_counts_include_switches() {
         let project = project();
         assert_eq!(point_counts(&project), vec![(PointKind::Luminaria, 1)]);
+    }
+
+    #[test]
+    fn occupation_limit_graduates_by_cable_count() {
+        assert_eq!(fill_limit_for(1), 0.40);
+        assert_eq!(fill_limit_for(3), 0.40);
+        assert_eq!(fill_limit_for(4), 0.31);
+        assert_eq!(fill_limit_for(5), 0.31);
+        assert_eq!(fill_limit_for(6), 0.28);
+        assert_eq!(fill_limit_for(20), 0.28);
+    }
+
+    #[test]
+    fn more_cables_do_not_relax_the_suggestion() {
+        let area = cable_area(2.5) * 3.0;
+        let few = suggest_conduit_diameter(area, 3);
+        let many = suggest_conduit_diameter(area, 6);
+        assert!(many >= few);
+        assert!(few > 0.0);
+    }
+
+    #[test]
+    fn conduit_line_keeps_applicable_limit() {
+        let mut project = project();
+        project.recalculate();
+        let mut run = crate::electrical_model::ConduitRun::new("TR1", "QD1", "Sala", 12.0);
+        run.circuits = vec!["C1".to_string()];
+        project.conduits.push(run);
+        let quantities = compute(&project);
+        let line = &quantities.conduit_lines[0];
+        assert_eq!(line.fill_limit, fill_limit_for(line.cables));
     }
 
     #[test]

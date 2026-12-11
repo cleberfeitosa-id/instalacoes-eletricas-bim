@@ -1151,7 +1151,9 @@ fn command_add_circuit(host: &mut dyn HostApi) -> Result<(), String> {
         grouped_circuits: form.grouped_circuits,
         breaker_a: form.breaker_a,
         has_dr: form.has_dr,
-        dr: None,
+dr: None,
+        demand_factor: None,
+            feeds_board_id: None,
         switch: SwitchSpec::default(),
         notes: form.notes,
         wiring: Some(form.wiring),
@@ -3143,7 +3145,10 @@ fn calculation_table_rows(project: &ElectricalProject) -> Vec<Vec<String>> {
                     } else {
                         "—".into()
                     },
-                    format!("{:.1}", calc.voltage_drop_pct),
+                    match calc.drop_cumulative_pct {
+                        Some(cumulative) => format!("{:.1}*", cumulative),
+                        None => format!("{:.1}", calc.voltage_drop_pct),
+                    },
                     calc.status_label().to_string(),
                 ],
                 None => vec![
