@@ -29,7 +29,7 @@ truth** while making the model explicit:
   entity itself;
 - labels, unifilar/multifilar diagrams and conductor indications are **derived**
   from the model and can be regenerated;
-- the same operations are exposed as **19 typed tools** so an AI agent, an MCP
+- the same operations are exposed as **21 typed tools** so an AI agent, an MCP
   client or a CI job can build and check a project without the GUI.
 
 ## Features (0.9.0)
@@ -47,7 +47,7 @@ truth** while making the model explicit:
 | Conductor indication | symbolic mark on the conduit: one tick per conductor, per-circuit label (phases/neutral/PE/returns/travellers + section) and conduit spec (material, Ø mm, trade inch size, level) |
 | Diagrams | unifilar and multifilar (one line per conductor) on dedicated layers; components drawn from an internal vector library or from project block symbols |
 | Delivery | CSV (summary, points, quantities) and Markdown report, plus full JSON export/import |
-| Automation | 19 tools: `project_get/set`, `board_upsert`, `circuit_upsert/delete`, `point_assign/clear`, `conduit_mark/upsert/tag`, `calculate`, `verify`, `report_export`, `tag_points`, `diagram_draw`, `symbols_set`, `import_layers`, `export_json/import_json` |
+| Automation | 19 tools: `project_get/set`, `board_upsert`, `circuit_upsert/delete`, `point_assign/clear`, `conduit_mark/upsert/tag`, `calculate`, `verify`, `report_export`, `tag_points`, `diagram_draw`, `legend_draw`, `layers_ensure`, `symbols_set`, `import_layers`, `export_json/import_json` |
 
 ## Architecture
 

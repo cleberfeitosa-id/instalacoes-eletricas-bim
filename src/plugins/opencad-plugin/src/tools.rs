@@ -305,6 +305,26 @@ pub fn definitions() -> Vec<PluginTool> {
             ),
         ),
         tool(
+            "legend_draw",
+            "Desenha a legenda do projeto (componentes, condutores por função com cor/traço, eletrodutos por nível e modelos de indicação) na origem, na camada ELEC-LEGENDA. Cria as camadas do padrão antes. Substitui a legenda anterior.",
+            object_schema(
+                json!({
+                    "origin": {
+                        "type": "array",
+                        "items": {"type": "number"},
+                        "minItems": 2,
+                        "maxItems": 3,
+                    },
+                }),
+                &[],
+            ),
+        ),
+        tool(
+            "layers_ensure",
+            "Garante as camadas do padrão visual (EL-Fios, EL-Condutos por nível, símbolos e documentos derivados) com cor ACI e tipo de traço definidos. Idempotente; retorna a lista com cores/traços.",
+            object_schema(json!({}), &[]),
+        ),
+        tool(
             "import_layers",
             "Classifica entidades existentes pela camada (nomes como LUMINARIA, TOMADA, INTERRUPTOR) e as vincula a um circuito, criando os pontos no modelo.",
             object_schema(
@@ -365,6 +385,8 @@ pub fn call(host: &mut dyn HostApi, name: &str, arguments: &str) -> Result<Strin
         "report_export" => report_export(host, &args),
         "tag_points" => tag_points(host),
         "diagram_draw" => diagram_draw(host, &args),
+        "legend_draw" => legend_draw(host, &args),
+        "layers_ensure" => layers_ensure(host),
         "import_layers" => import_layers(host, &args),
         "export_json" => export_json(host, &args),
         "import_json" => import_json(host, &args),
@@ -2061,6 +2083,70 @@ fn diagram_draw(host: &mut dyn HostApi, args: &Map<String, Value>) -> Result<Val
         "layer": drafting::UNIFILAR_LAYER,
         "board_id": board_id,
         "mode": if multifilar { "multifilar" } else { "unifilar" },
+        "origin": origin,
+        "created": created.len(),
+        "replaced": removed,
+    }))
+}
+
+/// Garante as camadas do padrão visual (cores/tipos de traço por função e
+/// nível). Idempotente: pode ser chamado a qualquer momento.
+fn layers_ensure(host: &mut dyn HostApi) -> Result<Value, String> {
+    let configured = crate::style::ensure_standard_layers(host);
+    host.set_dirty();
+    Ok(json!({
+        "configured": configured,
+        "layers": crate::style::layer_table()
+            .into_iter()
+            .map(|(name, color, linetype)| json!({
+                "name": name,
+                "color_aci": color,
+                "linetype": linetype,
+            }))
+            .collect::<Vec<_>>(),
+    }))
+}
+
+/// Desenha a legenda de símbolos, condutores e eletrodutos no ponto indicado.
+/// Substitui a legenda anterior (camada ELEC-LEGENDA).
+fn legend_draw(host: &mut dyn HostApi, args: &Map<String, Value>) -> Result<Value, String> {
+    let project = load_project(host)?;
+    let origin = match args.get("origin") {
+        None | Some(Value::Null) => [0.0, 0.0, 0.0],
+        Some(Value::Array(items)) if (2..=3).contains(&items.len()) => {
+            let mut point = [0.0f64; 3];
+            for (index, item) in items.iter().enumerate() {
+                let value = item
+                    .as_f64()
+                    .ok_or_else(|| "as coordenadas da origem devem ser números".to_string())?;
+                point[index] = value;
+            }
+            point
+        }
+        Some(other) => {
+            return Err(format!(
+                "'origin' deve ser [x, y] ou [x, y, z] (recebido {other})"
+            ))
+        }
+    };
+    let entities = drafting::legend_entities(&project, origin);
+    if entities.is_empty() {
+        return Err("a legenda saiu vazia".to_string());
+    }
+    // A legenda referencia as camadas do padrão; garanta que existam antes.
+    crate::style::ensure_standard_layers(host);
+    ensure_layer(host, drafting::LEGEND_LAYER);
+    let removed = crate::clear_layer_entities(host, drafting::LEGEND_LAYER);
+    host.push_undo("Legenda elétrica");
+    let created = host.add_entities(entities);
+    if created.is_empty() {
+        return Err(
+            "o host não aceitou a legenda; verifique se a camada está desbloqueada".to_string(),
+        );
+    }
+    host.set_dirty();
+    Ok(json!({
+        "layer": drafting::LEGEND_LAYER,
         "origin": origin,
         "created": created.len(),
         "replaced": removed,

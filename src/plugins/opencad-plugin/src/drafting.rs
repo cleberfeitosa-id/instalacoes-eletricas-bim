@@ -747,14 +747,18 @@ pub fn conduit_tag_entities(
         (1.0, 0.0)
     };
     // Um grupo de traços por circuito: cada traço é um condutor do trecho.
+    // As etiquetas acompanham a posição de cada grupo ao longo do trecho, sem
+    // se sobrepor (antes: todas caíam no mesmo ponto).
     let mut along = 0.0f64;
+    let mut label_row = 0u32;
     for circuit_id in &run.circuits {
         let Some(circuit) = project.find_circuit(circuit_id) else {
             continue;
         };
         let wires = circuit.effective_wiring().conductor_count().max(1);
+        let group_origin = along;
         for index in 0..wires {
-            let offset = along + index as f64 * 2.0;
+            let offset = group_origin + index as f64 * 2.0;
             let cx = at[0] + ux * offset;
             let cy = at[1] + uy * offset;
             let half = 2.2;
@@ -766,12 +770,16 @@ pub fn conduit_tag_entities(
         }
         along += wires as f64 * 2.0 + 3.0;
         if let Some(label) = conductor_label(project, circuit_id) {
+            // Empilha as etiquetas de circuitos diferentes abaixo do traço,
+            // uma linha por circuito, alinhada ao início do grupo.
+            let dy = -3.2 - 3.4 * f64::from(label_row);
             entities.push(text_entity(
-                [at[0], at[1] - 3.2, at[2]],
+                [at[0] + ux * group_origin, at[1] + uy * group_origin + dy, at[2]],
                 label,
                 2.0,
                 CONDUIT_LAYER,
             ));
+            label_row += 1;
         }
     }
     entities
@@ -826,6 +834,212 @@ pub fn trade_size_label(diameter_mm: f64) -> &'static str {
     } else {
         "2\""
     }
+}
+
+// ---------------------------------------------------------------------------
+// Legenda de símbolos, condutores e eletrodutos
+// ---------------------------------------------------------------------------
+
+pub const LEGEND_LAYER: &str = "ELEC-LEGENDA";
+
+const LG_TITLE: f64 = 5.0;
+const LG_SECTION: f64 = 3.2;
+const LG_ROW: f64 = 2.5;
+const LG_SAMPLE: f64 = 14.0;
+const LG_MARGIN_X: f64 = 6.0;
+
+fn legend_sample_line(from: [f64; 3], to: [f64; 3], layer: &str) -> EntityType {
+    line_entity(from, to, layer)
+}
+
+fn legend_text(at: [f64; 3], value: String, height: f64) -> EntityType {
+    text_entity(at, value, height, LEGEND_LAYER)
+}
+
+struct LegendRow {
+    /// Altura relativo ao topo da tabela (negativo para baixo).
+    dy: f64,
+    /// Entidades da amostra (podem ficar em outras camadas para herdar cor/traço).
+    sample: Vec<EntityType>,
+    label: String,
+    sublabel: String,
+    /// `true` quando a linha é título de seção.
+    section: bool,
+}
+
+/// Constrói a legenda completa: componentes, condutores por função e
+/// eletrodutos por nível. Amostras de linha ficam NAS camadas do padrão
+/// (`style.rs`) para herdar cor e tipo de traço reais.
+///
+/// Largura fixa, altura cresce com o conteúdo; a origem é o canto superior
+/// esquerdo da moldura.
+pub fn legend_entities(project: &ElectricalProject, origin: [f64; 3]) -> Vec<EntityType> {
+    let [x, y, z] = origin;
+    let width = 150.0;
+    let mut rows: Vec<LegendRow> = Vec::new();
+    let mut cursor = 0.0f64;
+
+    let push_section = |rows: &mut Vec<LegendRow>, cursor: &mut f64, title: &str| {
+        *cursor -= 6.0;
+        rows.push(LegendRow {
+            dy: *cursor,
+            sample: Vec::new(),
+            label: title.to_string(),
+            sublabel: String::new(),
+            section: true,
+        });
+        *cursor -= 4.0;
+    };
+
+    // Componentes -----------------------------------------------
+    push_section(&mut rows, &mut cursor, "COMPONENTES");
+    let components: [(&str, &str, &str); 8] = [
+        ("luminária", "luminária", "Luminária (ponto de luz)"),
+        ("tomada", "EL-Tomadas", "Tomada de uso geral (2P+T)"),
+        ("interruptor", "EL-Interruptor", "Interruptor (S / paralelo / intermediário)"),
+        ("tue", "EL-Tomadas", "Tomada de uso específico (equipamento)"),
+        ("quadro", "EL-Quadros", "Quadro de distribuição/medição"),
+        ("disjuntor", "EL-Quadros", "Disjuntor termomagnético"),
+        ("dr", "EL-Quadros", "Dispositivo diferencial residual (DR)"),
+        ("dps", "EL-Quadros", "Dispositivo de proteção contra surtos (DPS)"),
+    ];
+    for (role, layer, label) in components {
+        let center = [x + LG_MARGIN_X + 4.0, y + cursor - 1.5, z];
+        rows.push(LegendRow {
+            dy: cursor,
+            sample: component_symbol_entities(role, center, layer),
+            label: label.to_string(),
+            sublabel: format!("camada {layer}"),
+            section: false,
+        });
+        cursor -= 5.2;
+    }
+
+    // Condutores ------------------------------------------------
+    push_section(&mut rows, &mut cursor, "CONDUTORES (função → cor e traço)");
+    for style in crate::style::CONDUCTOR_LAYERS.iter() {
+        let sy = y + cursor - 0.5;
+        rows.push(LegendRow {
+            dy: cursor,
+            sample: vec![legend_sample_line(
+                [x + LG_MARGIN_X, sy, z],
+                [x + LG_MARGIN_X + LG_SAMPLE, sy, z],
+                style.name,
+            )],
+            label: style.description.to_string(),
+            sublabel: format!(
+                "{} · cor {} · {}",
+                style.name, style.color, style.linetype
+            ),
+            section: false,
+        });
+        cursor -= 5.2;
+    }
+    rows.push(LegendRow {
+        dy: cursor,
+        sample: Vec::new(),
+        label: "Traço do condutor no eletroduto: um risco por condutor, agrupado por circuito.".into(),
+        sublabel: String::new(),
+        section: false,
+    });
+    cursor -= 4.5;
+
+    // Eletrodutos -----------------------------------------------
+    push_section(&mut rows, &mut cursor, "ELETRODUTOS (nível → traço)");
+    for style in crate::style::CONDUIT_LAYERS.iter() {
+        let sy = y + cursor - 0.5;
+        rows.push(LegendRow {
+            dy: cursor,
+            sample: vec![legend_sample_line(
+                [x + LG_MARGIN_X, sy, z],
+                [x + LG_MARGIN_X + LG_SAMPLE, sy, z],
+                style.name,
+            )],
+            label: style.description.to_string(),
+            sublabel: format!(
+                "{} · cor {} · {}",
+                style.name, style.color, style.linetype
+            ),
+            section: false,
+        });
+        cursor -= 5.2;
+    }
+
+    // Indicação de trecho ---------------------------------------
+    push_section(&mut rows, &mut cursor, "INDICAÇÃO DE TRECHO (modelo de texto)");
+    rows.push(LegendRow {
+        dy: cursor,
+        sample: Vec::new(),
+        label: "TR1 · PVC Ø25 mm (3/4\"), 12,4 m QD1→Sala · Baixa".into(),
+        sublabel: "id · material Ømm (polegada), comprimento origem→destino · nível".into(),
+        section: false,
+    });
+    cursor -= 5.0;
+    rows.push(LegendRow {
+        dy: cursor,
+        sample: Vec::new(),
+        label: "C1 · 3F+N+PE · 2,5 mm²".into(),
+        sublabel: "circuito · funções · seção calculada".into(),
+        section: false,
+    });
+    cursor -= 4.5;
+
+    // Moldura e textos ------------------------------------------
+    let height = -cursor + 8.0;
+    let mut entities = Vec::new();
+    let bottom = y - height;
+    entities.extend(rectangle([x, bottom, z], width, height, LEGEND_LAYER));
+    // Linha do título.
+    entities.push(line_entity(
+        [x, y - 10.0, z],
+        [x + width, y - 10.0, z],
+        LEGEND_LAYER,
+    ));
+    entities.push(legend_text(
+        [x + LG_MARGIN_X, y - 7.5, z],
+        "LEGENDA — INSTALAÇÕES ELÉTRICAS".to_string(),
+        LG_TITLE,
+    ));
+
+    // Sufixo de projeto.
+    let project_note = if project.project_name.trim().is_empty() {
+        String::new()
+    } else {
+        format!(" — {}", project.project_name)
+    };
+    if !project_note.is_empty() {
+        entities.push(legend_text(
+            [x + width - 55.0, y - 8.0, z],
+            project_note,
+            LG_ROW,
+        ));
+    }
+
+    for row in &rows {
+        entities.extend(row.sample.clone());
+        if !row.label.is_empty() {
+            let height = if row.section { LG_SECTION } else { LG_ROW };
+            let lx = if row.sample.is_empty() {
+                x + LG_MARGIN_X
+            } else {
+                x + LG_MARGIN_X + LG_SAMPLE + 3.0
+            };
+            entities.push(text_entity(
+                [lx, y + row.dy, z],
+                row.label.clone(),
+                height,
+                LEGEND_LAYER,
+            ));
+            if !row.sublabel.is_empty() {
+                entities.push(legend_text(
+                    [lx, y + row.dy - 3.0, z],
+                    row.sublabel.clone(),
+                    LG_ROW * 0.8,
+                ));
+            }
+        }
+    }
+    entities
 }
 
 #[cfg(test)]
@@ -957,5 +1171,87 @@ dr: None,
         circle.radius = 1.0;
         let anchor = anchor_of(&EntityType::Circle(circle)).unwrap();
         assert_eq!(anchor, [10.0, 20.0, 0.0]);
+    }
+
+    #[test]
+    fn legend_has_sections_samples_and_frame() {
+        let project = project();
+        let entities = legend_entities(&project, [0.0, 0.0, 0.0]);
+        let texts: Vec<&str> = entities
+            .iter()
+            .filter_map(|entity| match entity {
+                EntityType::Text(text) => Some(text.value.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert!(texts.iter().any(|value| value.contains("LEGENDA")));
+        assert!(texts.iter().any(|value| value.starts_with("COMPONENTES")));
+        assert!(texts.iter().any(|value| value.starts_with("CONDUTORES")));
+        assert!(texts.iter().any(|value| value.starts_with("ELETRODUTOS")));
+        assert!(texts.iter().any(|value| value.contains("TR1 · PVC")));
+
+        // Amostras de condutores/eletrodutos ficam NAS camadas do padrão
+        // (herdam cor e tipo de traço), não na camada da legenda.
+        let sample_layers: Vec<&str> = entities
+            .iter()
+            .filter_map(|entity| match entity {
+                EntityType::Line(line) if line.common.layer != LEGEND_LAYER => {
+                    Some(line.common.layer.as_str())
+                }
+                _ => None,
+            })
+            .collect();
+        assert!(sample_layers.contains(&"EL-Fios (Fase 1)"));
+        assert!(sample_layers.contains(&"EL-Fios (Viajante)"));
+        assert!(sample_layers.contains(&"EL-Condutos (Teto)"));
+
+        // Moldura na camada da legenda.
+        assert!(entities.iter().any(|entity| match entity {
+            EntityType::Line(line) => line.common.layer == LEGEND_LAYER,
+            _ => false,
+        }));
+
+        // Símbolos de componentes também entram (círculo da luminária).
+        assert!(entities
+            .iter()
+            .any(|entity| matches!(entity, EntityType::Circle(_))));
+    }
+
+    #[test]
+    fn conduit_labels_stack_without_overlap() {
+        let mut project = project();
+        // Segundo circuito no mesmo trecho: as etiquetas não podem coincidir.
+        let mut second = project.circuits[0].clone();
+        second.id = "C2".to_string();
+        project.circuits.push(second);
+        let mut point = project.points[0].clone();
+        point.uuid = "uuid-2".to_string();
+        point.entity_handle = 43;
+        point.circuit_id = "C2".to_string();
+        project.points.push(point);
+        let mut run = crate::electrical_model::ConduitRun::new("TR1", "QD1", "Sala", 10.0);
+        run.circuits = vec!["C1".to_string(), "C2".to_string()];
+        let entities = conduit_tag_entities(&project, &run, [0.0, 0.0, 0.0], [1.0, 0.0, 0.0]);
+        let labels: Vec<[f64; 3]> = entities
+            .iter()
+            .filter_map(|entity| match entity {
+                EntityType::Text(text)
+                    if text.common.layer == CONDUIT_LAYER
+                        && (text.value.starts_with("C1 ·") || text.value.starts_with("C2 ·")) =>
+                {
+                    Some([
+                        text.insertion_point.x,
+                        text.insertion_point.y,
+                        text.insertion_point.z,
+                    ])
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(labels.len(), 2);
+        assert!(
+            (labels[0][1] - labels[1][1]).abs() > f64::EPSILON,
+            "etiquetas sobrepostas: {labels:?}"
+        );
     }
 }

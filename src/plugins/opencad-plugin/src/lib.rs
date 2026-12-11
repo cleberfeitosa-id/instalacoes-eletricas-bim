@@ -37,6 +37,7 @@ pub mod drafting;
 pub mod electrical_model;
 pub mod quantities;
 pub mod report;
+pub mod style;
 pub mod tools;
 
 use checks::{Finding, Severity};
@@ -73,6 +74,8 @@ const CMD_MULTIFILAR: &str = "ELEC_MULTIFILAR";
 const CMD_GO_FINDING: &str = "ELEC_GO_FINDING";
 const CMD_TAG_CONDUITS: &str = "ELEC_TAG_CONDUITS";
 const CMD_MARK_CONDUITS: &str = "ELEC_MARK_CONDUITS";
+const CMD_LEGEND: &str = "ELEC_LEGENDA";
+const CMD_LAYERS: &str = "ELEC_CAMADAS";
 const CMD_CLEAR_CONDUITS: &str = "ELEC_CLEAR_CONDUITS";
 const CMD_SET_SYMBOL: &str = "ELEC_SET_SYMBOL";
 
@@ -103,6 +106,7 @@ struct PanelDraft {
     project_temp: f64,
     project_utility: String,
     project_standard: String,
+    project_drop_limit: f64,
     board_select: String,
     b_name: String,
     b_parent: String,
@@ -118,6 +122,8 @@ struct PanelDraft {
     c_insulation: usize,
     c_group: f64,
     c_breaker: f64,
+    c_demand: f64,
+    c_feeds: String,
     c_notes: String,
     c_board: String,
     c_phase: usize,
@@ -151,6 +157,7 @@ impl Default for PanelDraft {
             project_temp: 30.0,
             project_utility: "Enel Ceará".to_string(),
             project_standard: "NBR 5410".to_string(),
+            project_drop_limit: 0.0,
             board_select: String::new(),
             b_name: String::new(),
             b_parent: String::new(),
@@ -166,6 +173,8 @@ impl Default for PanelDraft {
             c_insulation: 0,
             c_group: 1.0,
             c_breaker: 0.0,
+            c_demand: 0.0,
+            c_feeds: String::new(),
             c_notes: String::new(),
             c_board: String::new(),
             c_phase: 0,
@@ -268,6 +277,11 @@ impl PanelDraft {
                     self.project_standard = text;
                 }
             }
+            PROJECT_DROP_ID => {
+                if let Some(number) = value_number(value) {
+                    self.project_drop_limit = number;
+                }
+            }
             CIRCUIT_SELECT_ID => {
                 if let Some((_, text)) = value_choice(value) {
                     self.circuit_select = text;
@@ -306,6 +320,16 @@ impl PanelDraft {
             C_BREAKER_ID => {
                 if let Some(number) = value_number(value) {
                     self.c_breaker = number;
+                }
+            }
+            C_DEMAND_ID => {
+                if let Some(number) = value_number(value) {
+                    self.c_demand = number;
+                }
+            }
+            C_FEEDS_ID => {
+                if let Some(text) = value_text(value) {
+                    self.c_feeds = text;
                 }
             }
             C_NOTES_ID => {
@@ -450,6 +474,7 @@ const PROJECT_FREQUENCY_ID: &str = "project_frequency";
 const PROJECT_TEMP_ID: &str = "project_temp";
 const PROJECT_UTILITY_ID: &str = "project_utility";
 const PROJECT_STANDARD_ID: &str = "project_standard";
+const PROJECT_DROP_ID: &str = "project_drop_limit";
 const CIRCUIT_SELECT_ID: &str = "circuit_select";
 const CIRCUITS_TABLE_ID: &str = "circuits_table";
 const C_NAME_ID: &str = "c_name";
@@ -486,6 +511,8 @@ const C_PE_ID: &str = "c_pe";
 const C_RETURNS_ID: &str = "c_returns";
 const C_TRAVELLERS_ID: &str = "c_travellers";
 const C_RESERVE_ID: &str = "c_reserve";
+const C_DEMAND_ID: &str = "c_demand";
+const C_FEEDS_ID: &str = "c_feeds";
 const POINT_WET_ID: &str = "point_wet";
 const FINDINGS_TABLE_ID: &str = "findings_table";
 const FINDING_SELECT_ID: &str = "finding_select";
@@ -612,6 +639,8 @@ impl BuiltinPlugin for ElectricalPlugin {
             CMD_SET_SYMBOL => command_set_symbol(host),
             CMD_UNIFILAR => command_unifilar(host),
             CMD_MULTIFILAR => command_multifilar(host),
+            CMD_LEGEND => command_legend(host),
+            CMD_LAYERS => command_layers(host),
             CMD_GO_FINDING => command_go_to_finding(host),
             _ => return false,
         };
@@ -652,6 +681,13 @@ impl CadModule for ElectricalModule {
                     tools: vec![
                         large_tool(CMD_MARK_CONDUITS, "Marcar", ICON_VERIFY),
                         large_tool(CMD_TAG_CONDUITS, "Condutores", ICON_REPORT),
+                    ],
+                },
+                RibbonGroup {
+                    title: "Documento",
+                    tools: vec![
+                        large_tool(CMD_LEGEND, "Legenda", ICON_REPORT),
+                        large_tool(CMD_LAYERS, "Camadas", ICON_PANEL),
                     ],
                 },
             ]
@@ -715,6 +751,7 @@ fn panel_def() -> PanelDef {
                 number(PROJECT_TEMP_ID, "Temperatura ambiente (°C)", 30.0, 10.0, Some(60.0), 1.0),
                 text(PROJECT_UTILITY_ID, "Concessionária", "Enel Ceará"),
                 text(PROJECT_STANDARD_ID, "Norma de referência", "NBR 5410"),
+                number(PROJECT_DROP_ID, "Limite de queda de tensão (%, 0 = 4%)", 0.0, 0.0, Some(20.0), 0.5),
                 primary_button("btn_save_config", "Salvar configuração", CMD_SAVE_CONFIG),
             ],
             false,
@@ -803,7 +840,9 @@ fn panel_def() -> PanelDef {
                 choice(C_INSULATION_ID, "Isolação", INSULATION_OPTIONS.iter().map(|m| m.to_string()).collect(), 0),
                 number(C_GROUP_ID, "Circuitos agrupados", 1.0, 1.0, Some(20.0), 1.0),
                 number(C_BREAKER_ID, "Disjuntor manual (A, 0 = auto)", 0.0, 0.0, Some(200.0), 1.0),
+                number(C_DEMAND_ID, "Fator de demanda (0 = sem fator; 0–1)", 0.0, 0.0, Some(1.0), 0.05),
                 choice(C_BOARD_ID, "Quadro", vec!["(sem quadro)".into()], 0),
+                text(C_FEEDS_ID, "Alimenta o quadro (ID; vazio = não)", ""),
                 choice(
                     C_PHASE_ID,
                     "Fase",
@@ -869,11 +908,11 @@ fn panel_def() -> PanelDef {
                     primary_button("btn_mark_conduits", "Marcar eletrodutos", CMD_MARK_CONDUITS),
                     button("btn_tag_conduits", "Indicação de condutores", CMD_TAG_CONDUITS),
                 ]),
-                DialogControl::row(vec![button(
-                    "btn_clear_conduits",
-                    "Limpar marcação da seleção",
-                    CMD_CLEAR_CONDUITS,
-                )]),
+                DialogControl::row(vec![
+                    button("btn_clear_conduits", "Limpar marcação da seleção", CMD_CLEAR_CONDUITS),
+                    button("btn_legend", "Legenda", CMD_LEGEND),
+                    button("btn_layers", "Camadas do padrão", CMD_LAYERS),
+                ]),
                 DialogControl::InfoText {
                     text: "Selecione o traçado e clique em Marcar: o nível vem da camada (EL-Condutos (Baixa), (Teto)...), o comprimento da geometria e o circuito do circuito selecionado. Sem seleção, a marcação varre as camadas configuradas do projeto. Nada de origem/destino por trecho.".into(),
                     align_h: None,
@@ -1083,7 +1122,7 @@ fn command_refresh(host: &mut dyn HostApi) -> Result<(), String> {
 }
 
 fn command_save_config(host: &mut dyn HostApi) -> Result<(), String> {
-    let (name, voltage, system, frequency, temperature, utility, standard) = {
+    let (name, voltage, system, frequency, temperature, utility, standard, drop_limit) = {
         let draft = draft();
         (
             draft.project_name.trim().to_string(),
@@ -1105,6 +1144,7 @@ fn command_save_config(host: &mut dyn HostApi) -> Result<(), String> {
             draft.project_temp,
             draft.project_utility.trim().to_string(),
             draft.project_standard.trim().to_string(),
+            draft.project_drop_limit,
         )
     };
     validate_project_inputs(&name, voltage, temperature, frequency)?;
@@ -1117,6 +1157,11 @@ fn command_save_config(host: &mut dyn HostApi) -> Result<(), String> {
     project.ambient_temperature_c = temperature;
     project.utility = utility;
     project.standard = standard;
+    project.voltage_drop_limit_pct = if drop_limit > 0.0 {
+        Some(drop_limit.clamp(0.5, 20.0))
+    } else {
+        None
+    };
     project.touch();
     save_project(host, &project, "Configurar projeto elétrico")?;
     sync_project_fields(host, &project);
@@ -1151,9 +1196,9 @@ fn command_add_circuit(host: &mut dyn HostApi) -> Result<(), String> {
         grouped_circuits: form.grouped_circuits,
         breaker_a: form.breaker_a,
         has_dr: form.has_dr,
-dr: None,
-        demand_factor: None,
-            feeds_board_id: None,
+        dr: None,
+        demand_factor: form.demand_factor,
+        feeds_board_id: form.feeds_board_id.clone(),
         switch: SwitchSpec::default(),
         notes: form.notes,
         wiring: Some(form.wiring),
@@ -1179,6 +1224,19 @@ fn command_save_circuit(host: &mut dyn HostApi) -> Result<(), String> {
         form.breaker_a,
     )?;
     validate_wiring(&form.wiring)?;
+    // Alimentador validado ANTES do borrow mutável do circuito.
+    if let Some(target) = form.feeds_board_id.as_deref() {
+        if project.find_board(target).is_none() {
+            return Err(format!(
+                "o quadro {target} não existe; cadastre-o antes de alimentá-lo"
+            ));
+        }
+        if Some(target) == form.board_id.as_deref() {
+            return Err(
+                "o circuito não pode alimentar o próprio quadro em que está".to_string()
+            );
+        }
+    }
     let circuit = project
         .find_circuit_mut(&circuit_id)
         .ok_or_else(|| format!("circuito {circuit_id} não encontrado"))?;
@@ -1193,6 +1251,8 @@ fn command_save_circuit(host: &mut dyn HostApi) -> Result<(), String> {
     circuit.phase = form.phase;
     circuit.voltage = form.voltage;
     circuit.has_dr = form.has_dr;
+    circuit.demand_factor = form.demand_factor;
+    circuit.feeds_board_id = form.feeds_board_id;
     circuit.wiring = Some(form.wiring);
     circuit.notes = form.notes;
     project.touch();
@@ -2121,6 +2181,47 @@ fn command_tag_conduits(host: &mut dyn HostApi) -> Result<(), String> {
     Ok(())
 }
 
+/// Comando interativo da legenda: o usuário clica o canto superior esquerdo.
+struct LegendCommand {
+    project: ElectricalProject,
+}
+
+impl InteractiveCommand for LegendCommand {
+    fn prompt(&self) -> String {
+        "Ponto do canto superior esquerdo da legenda:".to_string()
+    }
+
+    fn on_point(&mut self, pt: [f64; 3]) -> CommandStep {
+        let entities = drafting::legend_entities(&self.project, pt);
+        if entities.is_empty() {
+            CommandStep::Cancel
+        } else {
+            CommandStep::CommitManyAndEnd(entities)
+        }
+    }
+}
+
+fn command_legend(host: &mut dyn HostApi) -> Result<(), String> {
+    let project = load_project(host)?;
+    crate::style::ensure_standard_layers(host);
+    ensure_layer(host, drafting::LEGEND_LAYER);
+    host.start_interactive(Box::new(LegendCommand { project }));
+    host.push_info(
+        "Elétrica: clique no canto superior esquerdo para inserir a legenda (camada ELEC-LEGENDA).",
+    );
+    Ok(())
+}
+
+/// Cria/atualiza as camadas do padrão (cores e tipos de traço por função/nível).
+fn command_layers(host: &mut dyn HostApi) -> Result<(), String> {
+    let configured = crate::style::ensure_standard_layers(host);
+    host.set_dirty();
+    host.push_info(&format!(
+        "Elétrica: {configured} camada(s) do padrão garantidas (cores/tipos de traço por função e nível)."
+    ));
+    Ok(())
+}
+
 /// Marca eletrodutos pela seleção ou pelas camadas configuradas no projeto.
 fn command_mark_conduits(host: &mut dyn HostApi) -> Result<(), String> {
     let handles = unique_selection(host);
@@ -2739,6 +2840,7 @@ fn sync_project_fields(host: &mut dyn HostApi, project: &ElectricalProject) {
         draft.project_temp = project.ambient_temperature_c;
         draft.project_utility = project.utility.clone();
         draft.project_standard = project.standard.clone();
+        draft.project_drop_limit = project.voltage_drop_limit_pct.unwrap_or(0.0);
     }
     let value = project_field_values(host, project);
     let mut values: HashMap<String, DialogValue> = HashMap::new();
@@ -2801,6 +2903,10 @@ fn project_field_values(host: &dyn HostApi, project: &ElectricalProject) -> Dial
             PROJECT_STANDARD_ID,
             DialogValue::Text(project.standard.clone()),
         ),
+        (
+            PROJECT_DROP_ID,
+            DialogValue::Number(project.voltage_drop_limit_pct.unwrap_or(0.0)),
+        ),
     ])
 }
 
@@ -2862,6 +2968,14 @@ fn circuit_field_values(circuit: &Circuit) -> DialogValue {
             DialogValue::Number(f64::from(wiring.travellers)),
         ),
         (C_RESERVE_ID, DialogValue::Number(wiring.reserve_pct)),
+        (
+            C_DEMAND_ID,
+            DialogValue::Number(circuit.demand_factor.unwrap_or(0.0)),
+        ),
+        (
+            C_FEEDS_ID,
+            DialogValue::Text(circuit.feeds_board_id.clone().unwrap_or_default()),
+        ),
         (C_NOTES_ID, DialogValue::Text(circuit.notes.clone())),
     ])
 }
@@ -2894,6 +3008,11 @@ fn apply_circuit_to_draft(circuit: &Circuit) {
     draft.c_returns = f64::from(wiring.returns);
     draft.c_travellers = f64::from(wiring.travellers);
     draft.c_reserve = wiring.reserve_pct;
+    draft.c_demand = circuit.demand_factor.unwrap_or(0.0);
+    draft.c_feeds = circuit
+        .feeds_board_id
+        .clone()
+        .unwrap_or_default();
 }
 
 fn set_circuit_form(host: &mut dyn HostApi, circuit: &Circuit) {
@@ -2920,6 +3039,8 @@ fn clear_circuit_form(host: &mut dyn HostApi) {
         draft.c_returns = 0.0;
         draft.c_travellers = 0.0;
         draft.c_reserve = 10.0;
+        draft.c_demand = 0.0;
+        draft.c_feeds.clear();
         draft.c_bound_id.clear();
     }
     let mut values: HashMap<String, DialogValue> = HashMap::new();
@@ -2945,6 +3066,8 @@ fn clear_circuit_form(host: &mut dyn HostApi) {
             (C_RETURNS_ID, DialogValue::Number(0.0)),
             (C_TRAVELLERS_ID, DialogValue::Number(0.0)),
             (C_RESERVE_ID, DialogValue::Number(10.0)),
+            (C_DEMAND_ID, DialogValue::Number(0.0)),
+            (C_FEEDS_ID, DialogValue::Text(String::new())),
             (C_NOTES_ID, DialogValue::Text(String::new())),
         ]),
     );
@@ -3234,6 +3357,8 @@ struct CircuitForm {
     insulation: Insulation,
     grouped_circuits: u8,
     breaker_a: Option<f64>,
+    demand_factor: Option<f64>,
+    feeds_board_id: Option<String>,
     notes: String,
     board_id: Option<String>,
     phase: Phase,
@@ -3264,6 +3389,19 @@ fn read_circuit_form() -> CircuitForm {
             Some(draft.c_breaker)
         } else {
             None
+        },
+        demand_factor: if draft.c_demand > 0.0 {
+            Some(draft.c_demand.clamp(0.0, 1.0))
+        } else {
+            None
+        },
+        feeds_board_id: {
+            let candidate = circuit_id_from_text(&draft.c_feeds);
+            if draft.c_feeds.trim().is_empty() || candidate.is_empty() {
+                None
+            } else {
+                Some(candidate)
+            }
         },
         notes: draft.c_notes.clone(),
         board_id,
