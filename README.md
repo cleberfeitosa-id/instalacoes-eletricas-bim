@@ -6,7 +6,7 @@ A native electrical-design plugin for [OpenCAD Studio](https://github.com/HakanS
 built for Brazilian low-voltage installations (NBR 5410-oriented) and for
 driving the whole design from AI clients, MCP or CI — not only from a GUI.
 
-**Version 0.10.0** · GPL-3.0-only · macOS arm64 binary published as GitHub
+**Version 0.11.0** · GPL-3.0-only · macOS arm64 binary published as GitHub
 Release assets · OpenCAD Studio 2026.49 (plugin API 46).
 
 > The calculation core is experimental: it is not a conformity assessment and
@@ -32,7 +32,7 @@ truth** while making the model explicit:
 - the same operations are exposed as **21 typed tools** so an AI agent, an MCP
   client or a CI job can build and check a project without the GUI.
 
-## Features (0.10.0)
+## Features (0.11.0)
 
 | Area | What it does |
 |---|---|
@@ -93,7 +93,7 @@ before calling the plugin.
 ### From the Plugin Manager (recommended)
 
 OpenCAD Studio → **Plugin Manager → Add repository** →
-`cleberfeitosa-id/instalacoes-eletricas-bim`, pick release `v0.10.0`, install.
+`cleberfeitosa-id/instalacoes-eletricas-bim`, pick release `v0.11.0`, install.
 
 Each release must publish exactly two assets, which is what the manager reads:
 

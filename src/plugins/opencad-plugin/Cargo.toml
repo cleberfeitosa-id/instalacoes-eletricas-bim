@@ -1,6 +1,6 @@
 [package]
 name = "electric-opencad-plugin"
-version = "0.10.0"
+version = "0.11.0"
 edition = "2021"
 description = "Plugin nativo de projeto elétrico para o OpenCAD Studio"
 license = "GPL-3.0-only"
