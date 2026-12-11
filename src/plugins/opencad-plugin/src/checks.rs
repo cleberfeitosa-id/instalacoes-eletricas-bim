@@ -520,6 +520,54 @@ fn circuit_rules(project: &ElectricalProject, out: &mut Vec<Finding>) {
                         );
                     }
                 }
+                // Comprimento máximo por circuito (Builder: 90 m configurável
+                // — "Ponto com comprimento máximo excedido").
+                let max_len = project.effective_max_point_length_m();
+                if circuit.length_m > max_len {
+                    out.push(
+                        Finding::new(
+                            "TRC-001",
+                            Severity::Warning,
+                            format!(
+                                "Circuito {} com comprimento máximo de {:.0} m excedido: \"{:.1}\" m.",
+                                circuit.id, max_len, circuit.length_m
+                            ),
+                            "Encurte o percurso, subdivida em subquadros ou justifique o excesso.",
+                            "critério do projeto — comprimento máximo (padrão do Builder: 90 m)",
+                        )
+                        .circuit(&circuit.id),
+                    );
+                }
+                // Mistura de iluminação e força no mesmo circuito (regra de
+                // traçado do Builder).
+                let points = project.points_of(&circuit.id);
+                let has_light = points
+                    .iter()
+                    .any(|point| point.kind == PointKind::Luminaria);
+                let has_power = points.iter().any(|point| {
+                    matches!(
+                        point.kind,
+                        PointKind::Tomada2Pt
+                            | PointKind::Tomada2P
+                            | PointKind::Tue
+                            | PointKind::Equipamento
+                    )
+                });
+                if has_light && has_power {
+                    out.push(
+                        Finding::new(
+                            "TRC-002",
+                            Severity::Warning,
+                            format!(
+                                "Circuito {}: pontos de iluminação e força no mesmo circuito.",
+                                circuit.id
+                            ),
+                            "Separe em circuitos distintos por função (Boletim/NBR 5410 recomenda separação).",
+                            "critério do projeto — separação de funções",
+                        )
+                        .circuit(&circuit.id),
+                    );
+                }
                 if calc.breaker_a > 0.0 && calc.current_a > calc.breaker_a {
                     out.push(
                         Finding::new(
@@ -896,6 +944,20 @@ fn conduit_rules(project: &ElectricalProject, out: &mut Vec<Finding>) {
 
     let quantities = crate::quantities::compute(project);
     for line in &quantities.conduit_lines {
+        // Número de curvas excessivo no trecho (Builder verifica o número de
+        // curvas entre caixas para garantir a passagem dos condutores).
+        if line.bends > 3 {
+            out.push(Finding::new(
+                "CON-009",
+                Severity::Warning,
+                format!(
+                    "Trecho {} com {} curva(s) entre extremidades (limite adotado: 3).",
+                    line.id, line.bends
+                ),
+                "Acrescente caixa de passagem ou redivida o trecho para não travar a puxada dos cabos.",
+                "boa prática de instalação — número de curvas entre caixas",
+            ));
+        }
         if line.fill_pct > line.fill_limit * 100.0 + 0.001 {
             out.push(Finding::new(
                 "CON-006",

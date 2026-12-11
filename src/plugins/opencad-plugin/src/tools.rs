@@ -221,6 +221,7 @@ pub fn definitions() -> Vec<PluginTool> {
                     "level": {"type": "string", "description": "Nível de instalação: Baixa, Média, Alta, Teto, Piso..."},
                     "material": {"type": "string", "description": "Material do eletroduto: PVC, Aço, Corrugado..."},
                     "diameter_mm": {"type": ["number", "null"], "exclusiveMinimum": 0},
+                    "bends": {"type": "integer", "minimum": 0, "maximum": 40, "description": "Curvas/caixas de passagem no trecho (verificação e quantitativo)."},
                     "notes": {"type": "string"},
                 }),
                 &[],
@@ -698,6 +699,43 @@ fn apply_project_args(
     }
     if let Some(standard) = text_arg(args, "standard")? {
         project.standard = standard;
+    }
+    // Limites de queda por função (Builder: queda admissível por
+    // Iluminação/Força/Alimentação). Null limpa (cai para o limite geral).
+    for (key, slot) in [
+        ("voltage_drop_limit_pct", &mut project.voltage_drop_limit_pct),
+        (
+            "drop_limit_iluminacao_pct",
+            &mut project.drop_limit_iluminacao_pct,
+        ),
+        ("drop_limit_forca_pct", &mut project.drop_limit_forca_pct),
+        (
+            "drop_limit_alimentacao_pct",
+            &mut project.drop_limit_alimentacao_pct,
+        ),
+    ] {
+        match args.get(key) {
+            None => {}
+            Some(Value::Null) => *slot = None,
+            Some(_) => {
+                let value = number_arg(args, key)?.unwrap_or(0.0);
+                if !value.is_finite() || value <= 0.0 || value > 20.0 {
+                    return Err(format!("{key} deve estar entre 0 e 20 (%)."));
+                }
+                *slot = Some(value);
+            }
+        }
+    }
+    match args.get("max_point_length_m") {
+        None => {}
+        Some(Value::Null) => project.max_point_length_m = None,
+        Some(_) => {
+            let value = number_arg(args, "max_point_length_m")?.unwrap_or(90.0);
+            if !value.is_finite() || value < 5.0 || value > 1000.0 {
+                return Err("max_point_length_m deve estar entre 5 e 1000 (m).".to_string());
+            }
+            project.max_point_length_m = Some(value);
+        }
     }
     if let Some(layers) = args.get("conduit_layers") {
         let Value::Array(items) = layers else {
@@ -1344,6 +1382,9 @@ fn apply_conduit_args(
             }
             run.diameter_mm = diameter;
         }
+    }
+    if let Some(bends) = integer_arg(args, "bends")? {
+        run.bends = bends.clamp(0, 40) as u8;
     }
     if let Some(handles) = handles_arg(args, "handles")? {
         run.handles = handles.into_iter().map(|handle| handle.value()).collect();

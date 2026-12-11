@@ -88,6 +88,8 @@ pub struct ConduitLine {
     pub cables: u32,
     /// Ocupação estimada (%), considerando o diâmetro declarado ou o sugerido.
     pub fill_pct: f64,
+    /// Curvas declaradas no trecho (entrada na verificação de traçado).
+    pub bends: u8,
     /// Diâmetro nominal sugerido pela ocupação (mm).
     pub suggested_mm: f64,
     /// Taxa de ocupação aplicável ao trecho, pelo nº de cabos (fração).
@@ -333,6 +335,7 @@ pub fn compute(project: &ElectricalProject) -> Quantities {
             length_m: run.length_m,
             circuits: valid_circuits,
             cables,
+            bends: run.bends,
             fill_pct,
             suggested_mm,
             fill_limit,
@@ -526,6 +529,7 @@ dr: None,
             level: String::new(),
             material: "PVC".to_string(),
             diameter_mm: None,
+bends: 0,
             notes: String::new(),
         });
         let quantities = compute(&project);

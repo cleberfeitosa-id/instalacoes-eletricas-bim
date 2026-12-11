@@ -80,6 +80,19 @@ pub struct ElectricalProject {
     /// Limite de queda de tensão adotado (%) — sobrepõe o padrão global.
     #[serde(default)]
     pub voltage_drop_limit_pct: Option<f64>,
+    /// Limites de queda PARCIAIS por função, espelhando a configuração do
+    /// Builder ("Queda de tensão admissível" por Iluminação/Força/Alimentação).
+    /// Ausente = cai para o limite geral do projeto.
+    #[serde(default)]
+    pub drop_limit_iluminacao_pct: Option<f64>,
+    #[serde(default)]
+    pub drop_limit_forca_pct: Option<f64>,
+    #[serde(default)]
+    pub drop_limit_alimentacao_pct: Option<f64>,
+    /// Comprimento máximo por circuito até o ponto mais distante (m).
+    /// O Builder adota 90 m como padrão configurável ("comprimento máximo").
+    #[serde(default)]
+    pub max_point_length_m: Option<f64>,
     #[serde(default)]
     pub calcs: Vec<CircuitCalc>,
 }
@@ -125,6 +138,10 @@ impl Default for ElectricalProject {
             conduit_layers: default_conduit_layers(),
             symbols: std::collections::BTreeMap::new(),
             voltage_drop_limit_pct: None,
+            drop_limit_iluminacao_pct: None,
+            drop_limit_forca_pct: None,
+            drop_limit_alimentacao_pct: None,
+            max_point_length_m: None,
             calcs: Vec::new(),
         }
     }
@@ -141,6 +158,40 @@ impl ElectricalProject {
         self.voltage_drop_limit_pct
             .filter(|value| value.is_finite() && *value > 0.0)
             .unwrap_or(VOLTAGE_DROP_LIMIT_PCT)
+    }
+
+    fn configured_limit(value: Option<f64>, fallback: f64) -> f64 {
+        value
+            .filter(|v| v.is_finite() && *v > 0.0)
+            .unwrap_or(fallback)
+    }
+
+    /// Limite de queda PARCIAL aplicável ao circuito, pela sua função
+    /// (iluminação/força/alimentação), com fallback para o limite geral.
+    /// Espelha "Queda de tensão admissível" por função do Builder.
+    pub fn drop_limit_for(&self, circuit: &Circuit) -> f64 {
+        let general = self.effective_drop_limit_pct();
+        let is_feeder = circuit.feeds_board_id.is_some();
+        match circuit.kind {
+            CircuitKind::Iluminacao | CircuitKind::Comando => {
+                Self::configured_limit(self.drop_limit_iluminacao_pct, general)
+            }
+            CircuitKind::Tug | CircuitKind::Tue => {
+                Self::configured_limit(self.drop_limit_forca_pct, general)
+            }
+            CircuitKind::Outro if is_feeder => {
+                Self::configured_limit(self.drop_limit_alimentacao_pct, general)
+            }
+            CircuitKind::Outro => general,
+        }
+    }
+
+    /// Comprimento máximo adotado por circuito (m): configurado ou 90 m,
+    /// como no verificador de traçado do Builder.
+    pub fn effective_max_point_length_m(&self) -> f64 {
+        self.max_point_length_m
+            .filter(|value| value.is_finite() && *value > 0.0)
+            .unwrap_or(90.0)
     }
 
     /// Circuitos que alimentam o quadro informado (`feeds_board_id`).
@@ -429,7 +480,6 @@ impl ElectricalProject {
     /// Circuitos vazios ficam pendentes, nunca "aprovados" silenciosamente.
     pub fn recalculate(&mut self) -> usize {
         let revision = self.revision;
-        let drop_limit = self.effective_drop_limit_pct();
         let mut calcs = Vec::new();
         for circuit in &self.circuits {
             let points = self.points_of(&circuit.id);
@@ -468,9 +518,10 @@ impl ElectricalProject {
                             ));
                         }
                     }
+                    let drop_limit = self.drop_limit_for(circuit);
                     if report.queda_tensao_percentual > drop_limit {
                         warnings.push(format!(
-                            "Queda de tensão {:.2}% acima do limite adotado de {drop_limit:.0}%.",
+                            "Queda de tensão {:.2}% acima do limite adotado de {drop_limit:.2}%.",
                             report.queda_tensao_percentual
                         ));
                     }
@@ -520,7 +571,6 @@ impl ElectricalProject {
             .filter(|calc| matches!(calc.status, CalcStatus::Ok | CalcStatus::Warning))
             .map(|calc| (calc.circuit_id.clone(), calc.voltage_drop_pct))
             .collect();
-        let drop_limit = self.effective_drop_limit_pct();
         for index in 0..calcs.len() {
             let circuit_id = calcs[index].circuit_id.clone();
             let Some(circuit) = self.find_circuit(&circuit_id) else {
@@ -531,11 +581,13 @@ impl ElectricalProject {
             else {
                 continue;
             };
+            // Limite por função do circuito (iluminação/força/alimentação).
+            let limit_here = self.drop_limit_for(circuit);
             let calc = &mut calcs[index];
             calc.drop_cumulative_pct = Some(cumulative);
-            if cumulative > drop_limit && calc.voltage_drop_pct <= drop_limit {
+            if cumulative > limit_here && calc.voltage_drop_pct <= limit_here {
                 calc.message.push_str(&format!(
-                    "Queda acumulada {:.2}% (cascata de alimentadores) excede o limite de {drop_limit:.0}%.",
+                    "Queda acumulada {:.2}% (cascata de alimentadores) excede o limite de {limit_here:.2}%.",
                     cumulative
                 ));
                 if calc.status == CalcStatus::Ok {
@@ -877,6 +929,11 @@ pub struct ConduitRun {
     /// sugere um diâmetro pela taxa de ocupação adotada.
     #[serde(default)]
     pub diameter_mm: Option<f64>,
+    /// Curvas/caixas de passagem do trecho. Entra na verificação de traçado
+    /// (número de curvas excessivo dificulta a passagem dos condutores) e no
+    /// quantitativo de caixas.
+    #[serde(default)]
+    pub bends: u8,
     #[serde(default)]
     pub notes: String,
 }
@@ -893,6 +950,7 @@ impl ConduitRun {
             level: String::new(),
             material: default_conduit_material(),
             diameter_mm: None,
+            bends: 0,
             notes: String::new(),
         }
     }
@@ -2150,5 +2208,47 @@ dr: None,
         assert_eq!(rows.len(), 2); // QG1 (alimentador) e QD1 (C1)
         let total: f64 = rows.iter().map(|(_, demand)| *demand).sum();
         assert!((total - project.total_demand_w()).abs() < 0.01);
+    }
+
+    #[test]
+    fn drop_limit_follows_circuit_function() {
+        let mut project = feeder_scenario();
+        project.drop_limit_iluminacao_pct = Some(3.0);
+        project.drop_limit_forca_pct = Some(5.0);
+        project.drop_limit_alimentacao_pct = Some(2.0);
+        // Alimentador longo: queda acumulada própria acima de 2%.
+        project.circuits[1].length_m = 200.0;
+        project.recalculate();
+
+        // C1 (iluminação): limite 3,0%.
+        assert!((project.drop_limit_for(&project.circuits[0]) - 3.0).abs() < 1e-9);
+        // AL (alimentador, kind Outro com feeds_board_id): limite 2,0%.
+        assert!((project.drop_limit_for(&project.circuits[1]) - 2.0).abs() < 1e-9);
+
+        // Sem limites por função, tudo cai no limite geral.
+        let plain = sample_project();
+        assert!(
+            (plain.drop_limit_for(&plain.circuits[0]) - VOLTAGE_DROP_LIMIT_PCT).abs() < 1e-9
+        );
+
+        let al = project.calc_for("AL").unwrap();
+        let cumulative = al.drop_cumulative_pct.expect("alimentador deve ter acumulado");
+        assert!(cumulative > 2.0, "cenário deve ultrapassar 2%: {cumulative}");
+        assert!(al.message.contains("2.00") || al.message.contains("2,00"),
+            "mensagem não citou o limite de alimentação: {}", al.message);
+    }
+
+    #[test]
+    fn max_point_length_defaults_and_verifies() {
+        let project = sample_project();
+        assert!((project.effective_max_point_length_m() - 90.0).abs() < 1e-9);
+
+        let mut project = sample_project();
+        project.circuits[0].length_m = 120.0;
+        project.recalculate();
+        let findings = crate::checks::run(&project);
+        assert!(findings
+            .iter()
+            .any(|finding| finding.code == "TRC-001" && finding.line().contains("120")));
     }
 }
